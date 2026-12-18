@@ -1,0 +1,45 @@
+.connection-badge { cursor: pointer; white-space: nowrap; transition: background .15s }
+.connection-badge:hover { color: var(--purple); background: #f6f5ff }
+.connection-badge.live { color: #564297; background: #f6f4ff; border-color: #ddd8fb }
+.connection-badge.live .dot { background: var(--purple) }
+.service-grid { border: 1px solid var(--line); border-radius: 10px; display: grid; grid-template-columns: 1fr auto; padding: 15px; gap: 10px; font-size: 13px }
+.service-grid strong { grid-column: 1 / -1; color: var(--purple) }
+.service-grid strong + span, .service-grid span { color: var(--muted) }
+.service-grid strong:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--line) }
+.service-grid b { text-align: right; font-variant-numeric: tabular-nums }
+.service-grid + .fine { font-size: 12px; margin: 12px 0 22px }
+.check-draft, .draft-evidence { padding: 11px 13px; background: #f6f6fc; border-radius: 9px; margin-top: 14px; flex-wrap: wrap; gap: 5px; font-size: 13px }
+.check-draft button { font-size: 12.5px }
+.check-draft small { font-size: 11.5px }
+.draft-switch { margin-top: 10px }
+.draft-evidence { display: grid; line-height: 1.5; gap: 3px }
+.draft-evidence b { color: #4d4197 }
+.draft-evidence.verified { background: #eff9f5 }
+.draft-evidence.verified b, .published { color: var(--green) }
+.memory-review .publish-control, .memory-review .published { margin-top: 14px }
+.publish-control button { text-align: left }
+.modal-body .review-preview { background: #f6f7fb; padding: 13px; border-radius: 8px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; max-height: 28dvh; overflow-y: auto }
+.publish-control small { line-height: 1.55; display: block }
+.draft-inner .draft-evidence + .checkbox { align-items: flex-start }
+.draft-inner .draft-evidence + .checkbox input { margin-top: 1px }
+@media (min-width: 721px) and (max-width: 1120px) {
+  .top-actions .connection-badge { display: flex; padding: 6px 8px }
+  .appbar:has(.connection-badge) { gap: 14px; padding-inline: 16px }
+  .top-actions:has(.connection-badge) { gap: 8px }
+  .connection-badge svg { display: none }
+}
+@media (min-width: 721px) and (max-width: 875px) {
+  .appbar:has(.connection-badge) nav svg { display: none }
+  .appbar:has(.connection-badge) nav a { padding-inline: 7px }
+  .appbar:has(.connection-badge) .brand { font-size: 19px }
+}
+@media (max-width: 720px) {
+  .top-actions .connection-badge { display: flex; font-size: 11.5px; gap: 5px; padding: 5px 8px }
+  .top-actions:has(.connection-badge) { gap: 6px }
+  .appbar .connection-badge svg { display: none }
+}
+@media (max-width: 390px) {
+  .appbar:has(.connection-badge) { padding-inline: 10px }
+  .top-actions:has(.connection-badge) > .icon, .top-actions:has(.connection-badge) .divider { display: none }
+  .top-actions .connection-badge { font-size: 10.5px }
+}

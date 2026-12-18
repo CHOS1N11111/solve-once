@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handleHandoffRequest, parseHandoffOptions } from '../tools/serveHandoff.ts';
+import { checkHandoffEnvironment, handleHandoffRequest, parseHandoffOptions, serveHandoff } from '../tools/serveHandoff.ts';
 import type { HandoffRequest, HandoffResponse } from '../tools/serveHandoff.ts';
 import { createHandoff } from '../src/handoff.ts';
 
@@ -38,6 +38,42 @@ test('accepts only explicit, non-repeated handoff flags', () => {
   assert.deepEqual(parseHandoffOptions(['--meko']), { meko: true, confirmLive: false });
   assert.deepEqual(parseHandoffOptions(['--meko', '--confirm-live']), { meko: true, confirmLive: true });
   for (const flags of [['--confirm-live'], ['--pair'], ['--meko', '--meko'], ['--unknown']]) assert.throws(() => parseHandoffOptions(flags));
+});
+
+test('handoff configuration preserves preview and local modes without quota requirements', () => {
+  for (const flags of [[], ['--meko']]) {
+    assert.doesNotThrow(() => checkHandoffEnvironment(parseHandoffOptions(flags), {}));
+  }
+});
+
+test('unconfirmed Meko handoff prints the existing plan without starting a server', async t => {
+  const messages: string[] = [];
+  t.mock.method(console, 'log', (message: string) => { messages.push(message); });
+  await serveHandoff(['--meko'], {});
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /2 context searches and 1 memory write/);
+  assert.match(messages[0], /No live calls made/);
+});
+
+test('handoff checks credentials first and blocks live startup on invalid free quota', async () => {
+  const options = parseHandoffOptions(['--meko', '--confirm-live']);
+  assert.throws(() => checkHandoffEnvironment(options, {}), { message: 'MEKO_API_KEY and MEKO_DATAPACK_ID are required.' });
+  const credentials = { MEKO_API_KEY: 'synthetic-key', MEKO_DATAPACK_ID: 'synthetic-pack' };
+  for (const name of ['MEKO_FREE_SEARCHES', 'MEKO_FREE_WRITES'] as const) {
+    for (const value of [undefined, '', '-1', '0.5', '1e3', '9007199254740992', name === 'MEKO_FREE_SEARCHES' ? '1' : '0']) {
+      const env = { ...credentials, MEKO_FREE_SEARCHES: '2', MEKO_FREE_WRITES: '1', [name]: value };
+      assert.throws(() => checkHandoffEnvironment(options, env), new RegExp(name));
+      await assert.rejects(serveHandoff(['--meko', '--confirm-live'], env), new RegExp(name));
+    }
+  }
+});
+
+test('handoff accepts enough free quota for exactly two searches and one write', () => {
+  const options = parseHandoffOptions(['--meko', '--confirm-live']);
+  for (const spare of [0, 1]) assert.doesNotThrow(() => checkHandoffEnvironment(options, {
+    MEKO_API_KEY: 'synthetic-key', MEKO_DATAPACK_ID: 'synthetic-pack',
+    MEKO_FREE_SEARCHES: String(2 + spare), MEKO_FREE_WRITES: String(1 + spare),
+  }));
 });
 
 test('GET reads state without activating any action', async () => {

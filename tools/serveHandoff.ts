@@ -5,7 +5,7 @@ import { preview } from 'vite';
 import { localStore } from '../src/benchmark.ts';
 import { createHandoff } from '../src/handoff.ts';
 import type { HandoffAction } from '../src/handoff.ts';
-import { budgetStore } from './evaluate.ts';
+import { budgetStore, requireMekoQuota } from './evaluate.ts';
 import { connectMeko } from './meko.ts';
 
 const host = '127.0.0.1:4174';
@@ -23,6 +23,16 @@ export function parseHandoffOptions(args: string[]) {
   }
   if (flags.has('--confirm-live') && !flags.has('--meko')) throw new Error('--confirm-live requires --meko.');
   return { meko: flags.has('--meko'), confirmLive: flags.has('--confirm-live') };
+}
+
+export function checkHandoffEnvironment(
+  options: ReturnType<typeof parseHandoffOptions>, env: Record<string, string | undefined>,
+): void {
+  if (!options.meko || !options.confirmLive) return;
+  if (!env.MEKO_API_KEY?.trim() || !env.MEKO_DATAPACK_ID?.trim()) {
+    throw new Error('MEKO_API_KEY and MEKO_DATAPACK_ID are required.');
+  }
+  requireMekoQuota(env, 'pair');
 }
 
 export interface HandoffRequest extends AsyncIterable<string | Uint8Array> {
@@ -84,7 +94,7 @@ export async function serveHandoff(args: string[], env: Record<string, string | 
   const mode: Mode = options.meko ? 'meko' : 'local';
   const apiKey = env.MEKO_API_KEY;
   const datapackId = env.MEKO_DATAPACK_ID;
-  if (options.meko && (!apiKey?.trim() || !datapackId?.trim())) throw new Error('MEKO_API_KEY and MEKO_DATAPACK_ID are required.');
+  checkHandoffEnvironment(options, env);
   const session = createHandoff(async () => budgetStore(
     options.meko ? await connectMeko(apiKey!, datapackId!) : localStore(),
     { searches: 2, writes: 1 },

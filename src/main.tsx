@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, ChartColumn, CircleHelp, Inbox, Layers3, RotateCcw, HardDrive, Check, Workflow } from 'lucide-react'
+import { ArrowRight, ChartColumn, CircleHelp, Inbox, Layers3, RotateCcw, Check, Workflow } from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
 import './profile.css'
@@ -11,6 +11,7 @@ import { Library } from './Library.tsx'
 import { Insights } from './Insights.tsx'
 import { HandoffPage } from './HandoffPage.tsx'
 import { Dialog } from './ui.tsx'
+import { AssistantProvider, ServiceMenu, SessionNote, useAssistant } from './Assistant.tsx'
 import { ProfileMenu, ProfilePage, EditProfileDialog, SettingsDialog } from './Profile.tsx'
 import { restorePreferences, savePreferences, type Preferences } from './preferences.ts'
 
@@ -39,6 +40,7 @@ function restore(): Workspace {
 }
 
 function App() {
+  const assistant = useAssistant()
   const [state, setState] = useState(restore)
   const [preferences, setPreferences] = useState(restorePreferences)
   const [hash, setHash] = useState(location.hash)
@@ -118,7 +120,7 @@ function App() {
           <Icon size={17}/>{label}
         </a>)}</nav>
       <div className="top-actions row">
-        <span className="demo"><span className="dot"/>Local demo</span>
+        <ServiceMenu/>
         <button className="icon" aria-label="Demo guide" title="Demo guide" onClick={() => setModal('help')}><CircleHelp size={19}/></button>
         <span className="divider"/>
         <ProfileMenu profile={preferences.profile} edit={() => setModal('edit-profile')}
@@ -136,7 +138,7 @@ function App() {
     {modal === 'edit-profile' && <EditProfileDialog preferences={preferences} save={changePreferences} close={close}/>}
     {modal === 'settings' && <SettingsDialog preferences={preferences} save={changePreferences} close={close}/>}
     {modal === 'new' && <Dialog title="New ticket" close={close}>
-      <p>Use fictional details. Tickets stay in this browser.</p>
+      <p>Use fictional details. External checks require a separate confirmation.</p>
       <form onSubmit={create}>
         <div className="ticket-examples row">Load an example
           {[
@@ -160,13 +162,13 @@ function App() {
       </form>
     </Dialog>}
     {modal === 'help' && <Dialog title="Try a support handoff" close={close}>
-      <p>Act as the reviewer for Orbit, a fictional collaboration app. Iris and Theo are rule-based agents. Nothing is sent to customers.</p>
+      <p>Act as the reviewer for Orbit, a fictional collaboration app. Iris and Theo share approved fixes. Nothing is sent to customers.</p>
       <ol className="guide">
-        <li>Open <b>#1047</b> and review Theo’s suggested fix for missing Slack notifications.</li>
-        <li>Edit the fix if needed. Leave sharing on and approve it.</li>
-        <li>Open <b>#1035</b> to see Iris reuse Theo’s approved fix. Follow the source back to the original ticket.</li>
+        <li>Open <b>#1047</b> and check context for Theo’s Slack ticket.</li>
+        <li>Review the draft. Leave sharing on, approve it and publish the saved fix.</li>
+        <li>Open <b>#1035</b> and check context as Iris. Verify the exact match and follow its source back to Theo.</li>
       </ol>
-      <p className="local-note"><HardDrive size={18}/>Local demo · 36 synthetic tickets and a sample review history. This workspace makes no calls to Meko or a model.</p>
+      <SessionNote/>
       <div className="modal-actions between">
         <button className="text-button" onClick={() => setModal('reset')}><RotateCcw size={15}/>Reset demo</button>
         <button className="primary" onClick={() => { setSession(session + 1); openTicket(state.resolved['1047'] ? '1035' : '1047') }}>
@@ -174,9 +176,10 @@ function App() {
       </div>
     </Dialog>}
     {modal === 'reset' && <Dialog title="Reset the demo?" close={close}>
-      <p>This removes your local tickets, reviews and memory changes and restores the original sample inbox.</p>
+      <p>This restores the sample inbox and clears local reviews. External records and server usage limits are unchanged.</p>
       <div className="modal-actions"><button className="secondary" onClick={close}>Cancel</button>
         <button className="primary" onClick={() => {
+          assistant.reset()
           update(initialWorkspace(), 'Demo restored')
           setSession(session + 1)
           openTicket(tickets[0].id)
@@ -190,4 +193,4 @@ createRoot(document.getElementById('root')!).render(dedicated ? <>
   <header className="appbar"><a href="./" className="brand"><img src="./mark.svg" width="36" alt=""/>SolveOnce</a>
     <span className="demo">Single session</span></header>
   <HandoffPage server/>
-</> : <App/>)
+</> : <AssistantProvider><App/></AssistantProvider>)

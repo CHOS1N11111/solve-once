@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 
 export type Actor = 'Iris' | 'Theo';
 export interface ContextStore {
@@ -116,9 +117,32 @@ export async function createMekoStore(client: ToolClient, datapackId: string): P
   };
 }
 
+function populated(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== false && value !== 0 && value !== '' &&
+    !(Array.isArray(value) && value.length === 0);
+}
+
+function exceptionDetail(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(exceptionDetail);
+  if (!value || typeof value !== 'object') return false;
+  const detail = value as ObjectValue;
+  return ['error', 'errors', 'msg', 'message'].some(key => populated(detail[key])) ||
+    (typeof detail.type === 'string' && /error|exception/i.test(detail.type)) ||
+    (typeof detail.code === 'number' && detail.code >= 400);
+}
+
 function assertNoFailure(result: ObjectValue): void {
+  const failures = new Set(['error', 'errors', 'failed', 'failure', 'failures', 'failed_sources', 'error_detail', 'error_details']);
   for (const [key, value] of Object.entries(result)) {
-    if (/error|fail/i.test(key) && value !== undefined && value !== null && value !== false && value !== 0 && value !== '' && !(Array.isArray(value) && value.length === 0)) {
+    if (failures.has(key.toLowerCase()) && populated(value)) {
+      throw new Error('Source failed.');
+    }
+  }
+  // HTTP-style exception details are not successful source records. Plain text in
+  // a successful hit may still discuss errors, failures or troubleshooting.
+  if (populated(result.detail)) {
+    if (exceptionDetail(result.detail) || (typeof result.detail === 'string' &&
+        result.status !== 'ok' && result.status !== 'success' && result.success !== true)) {
       throw new Error('Source failed.');
     }
   }
@@ -166,6 +190,7 @@ function parseSearch(result: ObjectValue): { memory: string[]; knowledge: string
 
 function validateSave(result: ObjectValue): void {
   assertNoFailure(result);
+  if (result.results !== undefined && !Array.isArray(result.results)) throw new Error('Unconfirmed save.');
   if (Array.isArray(result.results)) {
     if (result.results.length === 0) throw new Error('Unconfirmed save.');
     for (const value of result.results) {
@@ -176,21 +201,49 @@ function validateSave(result: ObjectValue): void {
     return;
   }
   if (result.status !== 'ok' && result.status !== 'success' && result.success !== true) throw new Error('Missing save status.');
-  if (result.data !== undefined) assertNoFailure(object(result.data));
+  const receipt = result.data !== undefined ? object(result.data) : result;
+  assertNoFailure(receipt);
+  if (!nonempty(receipt.id)) throw new Error('Unconfirmed save.');
 }
 
-export async function connectMeko(apiKey: string, datapackId: string): Promise<ContextStore> {
+export async function connectMeko(apiKey: string, datapackId: string, options: { fetch?: FetchLike } = {}): Promise<ContextStore> {
   if (!nonempty(apiKey) || !nonempty(datapackId)) throw new Error('Meko credentials and datapack are required.');
   const client = new Client({ name: 'solve-once', version: '0.1.0' });
+  // Background SSE failures must also stop the session rather than leave a
+  // seemingly usable client after its receiving transport has failed.
+  client.onerror = () => { void client.close().catch(() => {}); };
   try {
     const transport = new StreamableHTTPClientTransport(new URL('https://mcp.mekodata.ai/mcp'), {
       requestInit: { headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'solve-once/0.1' }, redirect: 'error' },
       reconnectionOptions: { maxRetries: 0, maxReconnectionDelay: 1_000, initialReconnectionDelay: 1_000, reconnectionDelayGrowFactor: 1 },
-      fetch: (input, init) => fetch(input, {
-        ...init,
-        redirect: 'error',
-        signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
-      }),
+      fetch: async (input, init) => {
+        const receiving = init?.method === 'GET';
+        const connection = receiving ? new AbortController() : undefined;
+        const deadline = connection?.signal ?? AbortSignal.timeout(timeout);
+        let timer = connection ? setTimeout(() => connection.abort(), timeout) : undefined;
+        const clearConnectionTimer = () => {
+          if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+          init?.signal?.removeEventListener('abort', clearConnectionTimer);
+        };
+        if (connection) init?.signal?.addEventListener('abort', clearConnectionTimer, { once: true });
+        try {
+          const response = await (options.fetch ?? fetch)(input, {
+            ...init,
+            redirect: 'error',
+            signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline,
+          });
+          if (response.redirected || (response.status >= 300 && response.status < 400)) throw new Error('Redirect refused.');
+          // A receiving SSE body stays open throughout human review. Its deadline
+          // covers headers only. The SDK signal still closes the active stream.
+          if (receiving && response.ok && /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+            clearConnectionTimer();
+          }
+          return response;
+        } catch (error) {
+          clearConnectionTimer();
+          throw error;
+        }
+      },
     });
     await client.connect(transport, requestOptions);
     return await createMekoStore({

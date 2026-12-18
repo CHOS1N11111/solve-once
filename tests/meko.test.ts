@@ -116,6 +116,12 @@ const invalidSearches: [string, unknown][] = [
   ['multiple text blocks', { content: [{ type: 'text', text: '{}' }, { type: 'text', text: '{}' }] }],
   ['unknown status', { structuredContent: { ...searchResult(), status: 'partial_success' } }],
   ['null structured result', { structuredContent: null }],
+  ['HTTP exception detail', { structuredContent: { ...searchResult(), detail: 'The source is unavailable.' } }],
+  ['structured exception detail', { structuredContent: { ...searchResult(), status: 'success', detail: { message: 'The source is unavailable.' } } }],
+  ['validation exception detail', { structuredContent: { ...searchResult(), detail: [{ loc: ['query'], msg: 'Invalid value', type: 'value_error' }] } }],
+  ...['failed', 'unavailable', 'disabled', 'timeout'].map(status => [
+    `explicit source status ${status}`, { structuredContent: { ...searchResult(), memory: { status, results: [] } } },
+  ] as [string, unknown]),
 ];
 
 for (const [label, response] of invalidSearches) {
@@ -130,7 +136,10 @@ for (const [label, response] of invalidSearches) {
   });
 }
 
-for (const response of [{}, { status: 'failed' }, { success: false }, { status: 'success', error: 'secret' }, { status: 'success', data: { failed: true } }, { results: [] }, { results: [{ id: 'm1', memory: 'Fact', event: 'NONE' }] }]) {
+for (const response of [{}, { status: 'failed' }, { success: false }, { status: 'success', error: 'secret' }, { status: 'success', data: { failed: true } }, { results: [] }, { results: [{ id: 'm1', memory: 'Fact', event: 'NONE' }] },
+  { status: 'success' }, { success: true, data: {} }, { status: 'ok', data: { id: '' } },
+  { status: 'success', data: { id: 'm1' }, results: {} }, { status: 'success', detail: { message: 'Write failed.' } },
+]) {
   test(`rejects unconfirmed memory save ${JSON.stringify(response)}`, async () => {
     const client = new FakeClient();
     client.response = { structuredContent: response };
@@ -139,6 +148,23 @@ for (const response of [{}, { status: 'failed' }, { success: false }, { status: 
     assert.equal(client.closes, 1);
   });
 }
+
+test('successful content can discuss errors and use ordinary error-related metadata', async () => {
+  const client = new FakeClient();
+  client.response = { structuredContent: { status: 'success', detail: 'Troubleshooting an error', results: {
+    memory: [{ memory: 'An error message may require restarting.', metadata: { error_handling: 'Guide', failure_examples: 2 } }],
+    knowledge_base: [{ chunk: 'Read the error log.' }],
+    conversation: { hits: [{ input: 'Why did it fail?', output: 'Resolve the error.' }], thread: [] },
+  } } };
+  const store = await createMekoStore(client, 'pack-1');
+  assert.deepEqual(await store.search('Iris', 'Error message'), {
+    memory: ['An error message may require restarting.'], knowledge: ['Read the error log.'],
+    conversations: ['Input: Why did it fail?\nOutput: Resolve the error.'],
+  });
+  client.response = { structuredContent: { ...searchResult(), detail: { description: 'How to resolve an error', error_handling: 'Guide' } } };
+  assert.equal((await store.search('Iris', 'Troubleshooting')).memory[0], 'Remembered fact');
+  await store.close();
+});
 
 test('sanitizes tool errors and closes without retry', async () => {
   const client = new FakeClient();

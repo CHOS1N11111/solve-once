@@ -8,6 +8,7 @@ import {
   rejectConflict, resolveConflict, reuseCount, reviseMemory, type Memory, type Workspace,
 } from './workspace.ts'
 import { Bot, Dialog } from './ui.tsx'
+import { PublishFix } from './Assistant.tsx'
 import './memory.css'
 
 type LibraryProps = Actions & { lifetimeDays: number; memoryId?: string }
@@ -181,6 +182,7 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
         {mode === 'view' && <>
           {history ? <p>Kept for past replies. Agents cannot reuse this version.</p> : <>
             {status === 'active' && <small className="row"><CalendarClock size={15}/>Expires {date(memory.expiresAt)}</small>}
+            {status === 'active' && <PublishFix memory={memory}/>}
             {expired && <p>Reuse stopped on {date(memory.expiresAt)}. Review the steps to renew this fix.</p>}
             {status === 'incorrect' && <p>All versions of this text are blocked. Supply a correction to resume reuse.</p>}
             <div className="review-tools">

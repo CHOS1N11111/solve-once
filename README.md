@@ -17,10 +17,13 @@ Open [the workspace](http://127.0.0.1:5173/). The default app runs in the browse
 
 ### Try the workflow
 
-1. Open [ticket #1047](http://127.0.0.1:5173/#inbox/1047). Theo finds an Orbit guide about Slack notifications but has no approved fix for this issue.
-2. Edit the proposed fix. Leave **Save this fix to shared memory** checked and choose **Approve & resolve**.
-3. Follow **Similar ticket #1035**. Iris uses the revised text. Select the source link to inspect the original review.
-4. In **Memory**, retire the Slack fix. Reopen #1035 while it is still unresolved. The retired reply is blocked until a reviewer supplies a replacement. Resolved tickets keep their history.
+1. Open [ticket #1047](http://127.0.0.1:5173/#inbox/1047). Choose **Check context**. Theo has a guide for Slack notifications and no verified match in the search index.
+2. Review or edit the reply. Leave **Save this fix to shared memory** checked and choose **Approve & resolve**. This adds a reviewed version to the browser workspace.
+3. Choose **Publish to local index**, read the proposed record and select **Publish fix**. This is a separate, explicit write.
+4. Open **Similar ticket #1035** and choose **Check context**. Iris verifies the exact revision from #1047. The source link opens Theo's review. The connection badge shows two searches, one write and zero model requests.
+5. Retire the fix in **Memory** and reopen #1035 before resolving it. The old suggestion stays blocked even if a copy still exists in the index. Resolved tickets retain their history.
+
+The static demo uses an in-memory index that resets on reload. Workspace approvals persist in the current browser. An active revision can be published from **Memory**. Reset the demo from the account menu to restore the starting inbox.
 
 Click the **AR** avatar to open the fictional **Alex Rivers** account menu. [Profile](http://127.0.0.1:5173/#profile) shows your reviews, active shared solutions and escalations, excluding preloaded sample reviews. Edit the demo name and bio or open **Settings**. Changes stay in this browser without creating an account.
 
@@ -38,34 +41,81 @@ The interface is in English. Ticket routing and approved replies support **Engli
 
 Bundled fixes include reviewed translations. After a custom revision, approve each missing translation in Memory before reuse in that language. Unknown or ambiguous requests require human review and cannot teach new routing rules. Language support uses deterministic fixtures.
 
-## Run an isolated handoff
+## Connect a model and Meko
 
-[Handoff](http://127.0.0.1:5173/#handoff) rehearses two tickets without changing the inbox. Select the specialist revision on #1024 and check what Iris retrieves on #1048. A match requires the exact approved record, including the source ticket and a unique run ID. Missing, older or modified records cannot count as successful reuse.
-
-To exercise the client and server together with a local store, run the following commands.
+The interactive inbox and the comparison runner share the same [review and retrieval logic](src/assist.ts). Both default to the local index and Orbit guide. For an offline rehearsal of the browser and Node server, run the commands below and open [the bounded inbox session](http://127.0.0.1:4175/?desk=1#inbox/1047).
 
 ```sh
 npm run build
-npm run handoff
+npm run desk
 ```
 
-Open [the dedicated session](http://127.0.0.1:4174/?handoff=1). The process serves one handoff. Reloading shows its current state. Stop the process before starting a new session.
+### Configuration
 
-### Optional Meko context store
+Copy [.env.example](.env.example) to the ignored `.env.local` file or set process environment variables. The Node commands read this file. The browser needs no credentials. Keep keys out of `VITE_` variables, screenshots and public builds.
 
-The dedicated session and evaluator support the [Meko MCP server](https://docs.mekodata.ai/reference/mcp-server/). The Node process handles authentication. Use a dedicated test datapack. Both agents operate under one account with distinct agent IDs. The app never promotes memories to other accounts.
+| Setting | Purpose |
+| --- | --- |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Provider base ending in `/v1`, model ID and bearer key. HTTPS is required outside loopback. |
+| `LLM_API_STYLE` | `chat` for [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) or `responses` for the [Responses API](https://developers.openai.com/api/docs/quickstart). |
+| `LLM_CHAT_TOKEN_FIELD` | Defaults to `max_completion_tokens`. Select `max_tokens` for providers that require it. Each request sets a 512-token output limit. |
+| `MEKO_API_KEY`, `MEKO_DATAPACK_ID` | [Meko API key](https://docs.mekodata.ai/use-meko/api-keys/) and a dedicated test datapack. Iris and Theo use distinct agent IDs within the same account. |
+| `MEKO_FREE_SEARCHES`, `MEKO_FREE_WRITES` | Whole numbers of remaining free operations verified manually before each run. Missing, invalid or insufficient values block startup. |
 
-| Workflow | Preview command | Maximum context searches | Maximum memory writes |
-| --- | --- | ---: | ---: |
-| Interactive pair with human approval | `npm run handoff -- --meko` | 2 | 1 |
-| Automated pair with simulated approval | `npm run evaluate -- --meko --pair` | 2 | 1 |
-| Full automated replay | `npm run evaluate -- --meko` | 36 | 12 |
+Check the account's current usage and [Meko pricing](https://mekodata.ai/pricing/) before entering these counts. They limit a single process. They cannot track concurrent sessions, verify provider billing or reserve an account balance. Count tool calls separately from MCP setup and discovery. A completed write can persist if a later operation fails.
 
-The commands in the table only print plans. For a live run, verify available quota, set `MEKO_API_KEY` and `MEKO_DATAPACK_ID` in the server process environment, and append `--confirm-live` to the chosen command. Never use a client-visible `VITE_` variable for credentials.
+### Preview usage
 
-The live client establishes an MCP session, checks tool schemas and calls `context_search` and `memory_add`. It sends synthetic ticket queries and approved synthetic records. The server accepts a choice between two predefined fixes. It cannot forward free-form inbox messages. The interactive session connects on **Search as Theo**. The automated evaluator starts immediately when explicitly enabled. Each process enforces its own operation limits. An error stops the run without retrying. A successful write may persist even if a later step fails.
+These commands print a checklist without contacting either service. Omit `--model` or `--meko` for a single-service run. Disabled services consume no remote operations.
 
-The adapter has been exercised with simulated MCP responses. A live service run is still needed to verify the deployed schemas, result format and indexing latency.
+| Workflow | Preview command | Searches | Writes | Model requests |
+| --- | --- | ---: | ---: | ---: |
+| Inbox with human review | `npm run desk -- --model --meko` | 2 | 1 | up to 2 |
+| Two-ticket comparison | `npm run compare -- --model --meko` | 2 | 1 | 2 |
+| All 36 tickets | `npm run compare -- --full --model --meko` | 36 | 12 | 36 |
+| Isolated handoff | `npm run handoff -- --meko` | 2 | 1 | 0 |
+| Context benchmark | `npm run evaluate -- --meko --pair` | 2 | 1 | 0 |
+| Full context benchmark | `npm run evaluate -- --meko` | 36 | 12 | 0 |
+
+After checking the plan, append `--confirm-live` to the chosen command to enable the requested services. Automated runs start immediately. The interactive desk binds to loopback and waits for explicit actions. Reloading or resetting the inbox leaves server counters intact. Service errors stop a session without an automatic retry.
+
+### What leaves the inbox
+
+- **Check context** previews the ticket subject and message before any external search. The [Meko MCP adapter](https://docs.mekodata.ai/reference/mcp-server/) discovers the tool schemas and calls `context_search`. Only the exact, active reviewed record in the memory bucket qualifies for reuse. Knowledge and conversation hits contribute counts only.
+- A verified match skips generation. On a miss, an enabled model receives the subject, message and approved steps from the workspace or guide. Review the result, switch to the original text or edit it. Raw retrieved passages, profile fields and internal notes stay out of the prompt.
+- **Publish to Meko** previews the fix and its provenance before calling `memory_add`. Approval alone only updates the workspace. Expired, disputed and withdrawn fixes cannot be published. Later reviews block obsolete versions locally without deleting remote records.
+
+Use fictional ticket text and solutions. The adapters have offline protocol tests. Provider compatibility, deployed Meko schemas and indexing delays still require a live run.
+
+## Compare and replay a session
+
+```sh
+npm run compare
+npm run compare -- --full
+```
+
+Both commands above are offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run has a fresh identifier. Only the pre-reviewed fixture solution for the first ticket in each family is written. Generated drafts never become automatic approvals.
+
+When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. **Actual model calls** includes those control requests. **Potential calls avoided** describes the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. Fixed phrase checks can reject valid paraphrases.
+
+Open [Insights](http://127.0.0.1:5173/#insights) and choose **Import report** to replay the resulting `reports/session-*.json`. Compare first and repeat tickets by search, generation and write time, operation count and model tokens. Step through the sources to distinguish verified matches from misses. Imported data is self-reported.
+
+### Build a static demo with a recorded run
+
+Use the exact report path printed by `npm run compare` in place of the example path.
+
+```sh
+npm run build:replay -- reports/session-EXAMPLE.json
+npm run preview
+```
+
+Open [the recorded session](http://127.0.0.1:4173/#insights). The build validates the report against the 2- or 36-ticket fixture sequence and embeds only the allowed fields in `dist/index.html`. They include ticket IDs, service flags, counts, timings, optional usage and pass labels. There are no prompt, answer, credential or raw search fields. Review the build before sharing. Host only `dist/` on a static site. Viewing the replay requires no API access. A plain `npm run build` produces the interactive app without a recording.
+
+## Run an isolated handoff
+
+[Handoff](http://127.0.0.1:5173/#handoff) rehearses two tickets without changing the inbox. Select the specialist revision on #1024 and check what Iris retrieves on #1048. A match requires the exact approved record, including the source ticket and a unique run ID.
+
+After building, run `npm run handoff` and open [the dedicated session](http://127.0.0.1:4174/?handoff=1). One process serves one handoff. The Meko-enabled session connects on **Search as Theo**. It accepts only predefined synthetic tickets and reviewed choices.
 
 ## Measure reuse
 
@@ -94,7 +144,7 @@ Expand **Inbox reviews** to see which suggested fixes the demo reviewer accepted
 | Workflow steps | Number of executed actions recorded in a ticket trace. |
 | Simulated reviews avoided | Correct shared replies with a verified approval that skip fixture review. This does not measure human time saved. |
 
-Browser timings depend on clock resolution. Keep local simulations and live results separate. The inbox uses the local Orbit playbook and does not read or update the evaluation store.
+The web build computes exact `o200k_base` counts for both possible context strings of every bundled ticket. The browser runs retrieval and verification on demand and looks up only the complete matching text. An unknown string stops the run. The CLI tokenizes at runtime. Browser timings depend on clock resolution. Each evaluation uses its own set of approvals.
 
 ### Repeat local measurements
 
@@ -118,7 +168,7 @@ npm run build
 npm run preview
 ```
 
-Tests use in-memory stores and mocked transports. The production build in `dist/` can be hosted as a static app. Only the dedicated local server and the command-line evaluator can activate Meko.
+Tests use in-memory stores and mocked transports. The production build in `dist/` can be hosted as a static app. Live service access is confined to the opt-in Node commands.
 
 - [Ticket data and playbook](src/data.ts)
 - [Review and retirement rules](src/workspace.ts)
@@ -126,8 +176,10 @@ Tests use in-memory stores and mocked transports. The production build in `dist/
 - [Benchmark and scoring](src/benchmark.ts)
 - [Local paired measurement runner](tools/measure.ts)
 - [Independent memory checks](src/checks.ts)
-- [Meko transport](tools/meko.ts)
+- [Meko transport](tools/meko.ts) and [model client](tools/model.ts)
+- [Inbox server](tools/serveDesk.ts) and [comparison runner](tools/compare.ts)
+- [Replay validation](src/runReport.ts) and [static packaging](tools/bundleReplay.ts)
 
 ## License
 
-[MIT](LICENSE). The web build includes third-party notices for React, Inter, Lucide and the tokenizer in `dist/third-party-licenses.md`.
+[MIT](LICENSE). The web build includes dependency notices in `dist/third-party-licenses.md`.

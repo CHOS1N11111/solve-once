@@ -111,7 +111,7 @@ test('confirmed mode uses injected fake connection and still enforces budgets', 
   const { store, calls } = fakeStore();
   let connections = 0;
   await assert.rejects(runEvaluation(['--meko', '--confirm-live', '--pair'], {
-    env: { MEKO_API_KEY: 'synthetic-key', MEKO_DATAPACK_ID: 'synthetic-pack' },
+    env: { MEKO_API_KEY: 'synthetic-key', MEKO_DATAPACK_ID: 'synthetic-pack', MEKO_FREE_SEARCHES: '2', MEKO_FREE_WRITES: '1' },
     connect: async () => { connections++; return store; },
     evaluate: async (context) => {
       await context.search('Iris', 'One');
@@ -124,4 +124,48 @@ test('confirmed mode uses injected fake connection and still enforces budgets', 
   }), { message: 'Evaluation stopped.' });
   assert.equal(connections, 1);
   assert.deepEqual(calls, { searches: 2, writes: 0, closes: 1 });
+});
+
+test('confirmed runs reject missing, malformed and insufficient free quota before connecting', async () => {
+  const credentials = { MEKO_API_KEY: 'synthetic-key', MEKO_DATAPACK_ID: 'synthetic-pack' };
+  for (const pair of [true, false]) {
+    const searches = pair ? 2 : 36;
+    const writes = pair ? 1 : 12;
+    const valid = { ...credentials, MEKO_FREE_SEARCHES: String(searches), MEKO_FREE_WRITES: String(writes) };
+    for (const name of ['MEKO_FREE_SEARCHES', 'MEKO_FREE_WRITES'] as const) {
+      for (const value of [undefined, '', ' ', '-1', '1.5', '1e3', 'Infinity', '9007199254740992', String((name === 'MEKO_FREE_SEARCHES' ? searches : writes) - 1)]) {
+        await assert.rejects(runEvaluation(['--meko', '--confirm-live', ...(pair ? ['--pair'] : [])], {
+          env: { ...valid, [name]: value },
+          connect: async () => { assert.fail('Quota failures must not connect.'); },
+          evaluate: async () => { assert.fail('Quota failures must not evaluate.'); },
+          writeReport: async () => { assert.fail('Quota failures must not write reports.'); },
+          output: () => { assert.fail('Quota failures must not print results.'); },
+        }), new RegExp(name));
+      }
+    }
+  }
+});
+
+test('confirmed pair and full modes accept their exact or greater free operation budgets', async () => {
+  for (const pair of [true, false]) for (const spare of [0, 1]) {
+    const { store, calls } = fakeStore();
+    let connections = 0;
+    const searches = pair ? 2 : 36;
+    const writes = pair ? 1 : 12;
+    const result = await runEvaluation(['--meko', '--confirm-live', ...(pair ? ['--pair'] : [])], {
+      env: { MEKO_API_KEY: 'synthetic-key', MEKO_DATAPACK_ID: 'synthetic-pack',
+        MEKO_FREE_SEARCHES: String(searches + spare), MEKO_FREE_WRITES: String(writes + spare) },
+      connect: async () => { connections++; return store; },
+      evaluate: async (context, input) => {
+        assert.equal(input.length, searches);
+        for (let index = 0; index < searches; index++) await context.search('Iris', 'Fixture query');
+        for (let index = 0; index < writes; index++) await context.save('Iris', 'Fixture fix');
+        return [];
+      },
+      writeReport: async () => 'reports/mock-only.json', output: () => {},
+    });
+    assert.equal(result?.mode, 'meko');
+    assert.equal(connections, 1);
+    assert.deepEqual(calls, { searches, writes, closes: 1 });
+  }
 });

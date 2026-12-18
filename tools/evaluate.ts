@@ -7,9 +7,20 @@ import type { Report } from '../src/benchmark.ts';
 import { tickets } from '../src/data.ts';
 import { connectMeko } from './meko.ts';
 import type { ContextStore } from './meko.ts';
+import { connectionPlan } from './connections.ts';
 
 export interface Options { pair: boolean; meko: boolean; confirmLive: boolean }
 export interface Budget { searches: number; writes: number }
+
+export function requireMekoQuota(env: Record<string, string | undefined>, scope: 'pair' | 'full'): void {
+  const plan = connectionPlan(['--meko', '--confirm-live'], env, scope);
+  if (plan.missing.length || plan.issues.length) {
+    throw new Error([
+      ...(plan.missing.length ? [`Required configuration fields are ${plan.missing.join(', ')}.`] : []),
+      ...plan.issues,
+    ].join(' '));
+  }
+}
 
 export function parseOptions(args: string[]): Options {
   const flags = new Set<string>();
@@ -95,6 +106,7 @@ export async function runEvaluation(args: string[], overrides: Partial<Dependenc
     const apiKey = dependencies.env.MEKO_API_KEY;
     const datapackId = dependencies.env.MEKO_DATAPACK_ID;
     if (!apiKey?.trim() || !datapackId?.trim()) throw new Error('MEKO_API_KEY and MEKO_DATAPACK_ID are required.');
+    requireMekoQuota(dependencies.env, options.pair ? 'pair' : 'full');
     source = await dependencies.connect(apiKey, datapackId);
   } else source = dependencies.makeLocal();
   const store = budgetStore(source, budget);

@@ -1,12 +1,28 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Download, FileUp, Play, ChartColumn, ChevronDown, RotateCcw } from 'lucide-react'
 import { tickets } from './data.ts'
 import { benchmark, localStore, type Report, type Sample } from './benchmark.ts'
+import { contextCounter } from './contextTokens.ts'
 import { inboxStats, pairedSummary, parseReport, summarize } from './reports.ts'
 import { MemoryChecks } from './MemoryChecks.tsx'
+import { RunReplay } from './RunReplay.tsx'
+import { parseRunReport, type RunReport } from './runReport.ts'
 import type { Actions } from './main.tsx'
 
-let lastRun: { report: Report; imported: boolean } | undefined
+type SavedRun =
+  | { kind: 'benchmark'; report: Report; imported: boolean; version: number }
+  | { kind: 'session'; report: RunReport; version: number; bundled?: boolean }
+let runVersion = 0
+
+function loadRecording(): SavedRun | undefined {
+  const recording = document.querySelector('script#recorded-run[type="application/json"]')?.textContent
+  if (!recording) return
+  try { return { kind: 'session', report: parseRunReport(recording), version: ++runVersion, bundled: true } }
+  catch { return }
+}
+
+const recording = loadRecording()
+let lastRun = recording
 
 function time(ms: number) {
   return (ms === 0 ? '0' : ms < 0.001 ? '<0.001' : ms.toFixed(ms < 1 ? 3 : 1)) + ' ms'
@@ -105,31 +121,61 @@ export function Insights({ state }: Actions) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const upload = useRef<HTMLInputElement>(null)
+  const operation = useRef(0)
+  useEffect(() => () => { operation.current++ }, [])
+
+  function clearRun() {
+    operation.current++
+    lastRun = undefined
+    setRun(undefined)
+    setError('')
+    setBusy(false)
+  }
 
   async function simulate() {
+    const current = ++operation.current
+    lastRun = undefined
+    setRun(undefined)
     setError('')
     setBusy(true)
     const store = localStore()
     try {
-      const { encode } = await import('gpt-tokenizer/encoding/o200k_base')
-      const samples = await benchmark(store, [...tickets].reverse(), crypto.randomUUID(), value => encode(value).length)
-      lastRun = { report: { mode: 'local', samples }, imported: false }
+      const { default: entries } = await import('virtual:fixture-tokens')
+      const samples = await benchmark(store, [...tickets].reverse(), crypto.randomUUID(), contextCounter(entries))
+      if (current !== operation.current) return
+      lastRun = { kind: 'benchmark', report: { mode: 'local', samples }, imported: false, version: ++runVersion }
       setRun(lastRun)
     } catch {
-      setError('Could not load the local benchmark. Reload the page and try again.')
+      if (current === operation.current) setError('Could not load the local benchmark. Reload the page and try again.')
     } finally {
       await store.close()
-      setBusy(false)
+      if (current === operation.current) setBusy(false)
     }
   }
 
   async function read(file: File) {
+    const current = ++operation.current
+    lastRun = undefined
+    setRun(undefined)
     setError('')
+    setBusy(true)
     try {
       if (file.size > 256 * 1024) throw new Error()
-      lastRun = { report: parseReport(await file.text()), imported: true }
+      const raw = await file.text()
+      const value: unknown = JSON.parse(raw)
+      const format = value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>).format : undefined
+      const next: SavedRun = format === 'solve-once/run-v1'
+        ? { kind: 'session', report: parseRunReport(raw), version: ++runVersion }
+        : { kind: 'benchmark', report: parseReport(raw), imported: true, version: ++runVersion }
+      if (current !== operation.current) return
+      lastRun = next
       setRun(lastRun)
-    } catch { setError('Select a valid SolveOnce JSON report with 2 or 36 synthetic tickets (up to 256 KB).') }
+    } catch {
+      if (current === operation.current) setError('Select a SolveOnce JSON report with 2 or 36 synthetic tickets. The limit is 128 KB for session reports and 256 KB for benchmarks.')
+    } finally {
+      if (current === operation.current) setBusy(false)
+    }
   }
 
   return <main className="page"><div className="page-inner analytics">
@@ -141,6 +187,11 @@ export function Insights({ state }: Actions) {
       <button className="primary" disabled={busy} onClick={simulate}>
         {run ? <RotateCcw size={16}/> : <Play size={16}/>}{busy ? 'Running…' : 'Run local benchmark'}</button>
       <button className="secondary" disabled={busy} onClick={() => upload.current?.click()}><FileUp size={16}/>Import report</button>
+      {recording && run !== recording && <button className="secondary" disabled={busy} onClick={() => {
+        lastRun = recording
+        setRun(lastRun)
+        setError('')
+      }}><Play size={16}/>Recorded session</button>}
       <input hidden type="file" accept=".json" ref={upload} onChange={event => {
         const file = event.currentTarget.files?.[0]
         if (file) void read(file)
@@ -148,7 +199,9 @@ export function Insights({ state }: Actions) {
       }}/>
     </div>
     {error && <p className="caution" role="alert">{error}</p>}
-    {run ? <Results key={JSON.stringify(run.report).slice(0, 200)} {...run}/> :
+    {run ? run.kind === 'session'
+      ? <RunReplay key={run.version} report={run.report} bundled={run.bundled} clear={clearRun}/>
+      : <Results key={run.version} report={run.report} imported={run.imported}/> :
       <section className="empty-run">
         <ChartColumn size={32}/><h2>Replay 36 synthetic tickets</h2>
         <p>Compare guide-only answers with a shared memory that starts empty. Two agents handle 12 new issues and 24 repeats. Each reuse must match the approved source record.</p>
@@ -165,6 +218,6 @@ export function Insights({ state }: Actions) {
         <div><small>Cross-language reuses</small><b>{stats.crossLanguage}</b></div>
       </div> : <p className="fine">Approve a suggested fix in the <a href="#inbox">inbox</a> to see whether it was used unchanged, edited or translated.</p>}
     </details>
-    {run && <Traces report={run.report}/>}
+    {run?.kind === 'benchmark' && <Traces key={run.version} report={run.report}/>}
   </div></main>
 }

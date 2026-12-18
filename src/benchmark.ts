@@ -1,5 +1,5 @@
 import type { ContextStore } from '../tools/meko.ts'
-import { expected, type Ticket } from './data.ts'
+import { expected, type Article, type Ticket } from './data.ts'
 import { findIssues } from './languages.ts'
 import { match } from './workspace.ts'
 
@@ -37,10 +37,25 @@ const evidence: Record<string, string[]> = {
   'calendar-feed-refresh': ['refresh the subscription', 'calendar feed url', 'refresh interval'],
 }
 
-function matchesFixture(ticket: Ticket, issue: string | undefined, response: string) {
+export function matchesFixture(ticket: Ticket, issue: string | undefined, response: string) {
   if (!issue || issue !== expected[ticket.id]) return false
   const answer = response.toLowerCase()
   return evidence[issue]?.every(phrase => answer.includes(phrase)) ?? false
+}
+
+function guideContext(query: string, article: Article) {
+  return `${query}\nGuide: ${article.title}\nEvidence: ${article.excerpt}\nProposed fix: ${article.fix}`
+}
+
+function verifiedContext(query: string, fix: string) {
+  return `${query}\nVerified fix: ${fix}`
+}
+
+// Enumerate both possible inputs without running a search or assuming its outcome.
+export function fixtureContexts(ticket: Ticket) {
+  const query = `${ticket.subject} ${ticket.message}`
+  const article = match(ticket)
+  return article ? [guideContext(query, article), verifiedContext(query, article.fix)] : [query]
 }
 
 export async function benchmark(
@@ -70,11 +85,11 @@ export async function benchmark(
 
     if (article && verified && receipt) {
       response = receipt.fix
-      context += `\nVerified fix: ${response}`
+      context = verifiedContext(query, response)
       steps.push('Reuse approved fix')
     } else if (article) {
       response = article.fix
-      context += `\nGuide: ${article.title}\nEvidence: ${article.excerpt}\nProposed fix: ${response}`
+      context = guideContext(query, article)
       steps.push('Prepare guide response')
       // Fixture approval is a local simulation, with no invented reviewer delay.
       const reviewed = { fix: response, title: article.title, issue: article.id }
@@ -109,7 +124,7 @@ export async function benchmark(
     let baselineResponse = ''
     if (baselineArticle) {
       baselineResponse = baselineArticle.fix
-      baselineContext += `\nGuide: ${baselineArticle.title}\nEvidence: ${baselineArticle.excerpt}\nProposed fix: ${baselineResponse}`
+      baselineContext = guideContext(query, baselineArticle)
       baselineSteps.push('Prepare guide response')
       const reviewed = { fix: baselineResponse, title: baselineArticle.title, issue: baselineArticle.id }
       baselineResponse = reviewed.fix

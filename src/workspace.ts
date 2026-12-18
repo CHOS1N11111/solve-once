@@ -1,5 +1,6 @@
 import { articles, tickets, type Article, type Ticket } from './data.ts'
 import { detectLanguage, findIssues, guideFix, type Language } from './languages.ts'
+import type { DraftResult } from './assist.ts'
 
 export const day = 86_400_000
 export const languages: Language[] = ['en', 'zh', 'es']
@@ -33,6 +34,7 @@ type Resolution = {
   language: Language
   reused: boolean
   heldFor?: Decision['reason']
+  check?: Omit<DraftResult, 'fix'> & { model: boolean; meko: boolean; edited: boolean }
 }
 
 export type Workspace = {
