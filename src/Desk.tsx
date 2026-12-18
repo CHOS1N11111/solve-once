@@ -2,18 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Check,
   CircleCheck, CircleDashed, Clock3, Copy, FileText, History, Layers3, ListFilter, Mail, PanelRight,
-  Pencil, Plus, Search, ShieldCheck, Sparkles, Tag, X, CornerUpRight, ClipboardCheck, UserRound,
+  Pencil, Plus, Search, ShieldCheck, Sparkles, Tag, X, CornerUpRight, ClipboardCheck, UserRound, Languages, ShieldAlert,
 } from 'lucide-react'
 import { tickets, type Ticket } from './data.ts'
-import { escalate, investigate, resolveTicket, ticketDecision, type Decision } from './workspace.ts'
+import { escalate, investigate, localized, memoryStatus, resolveTicket, ticketDecision, type Decision } from './workspace.ts'
+import { greeting, languageNames } from './languages.ts'
 import type { Actions } from './main.tsx'
 import { age, Avatar, Bot, Dialog, Handoff, Priority } from './ui.tsx'
 
-type DeskProps = Actions & { ticket: Ticket; create: () => void }
-type TicketProps = Actions & { ticket: Ticket; decision: Decision }
+type ReviewSettings = { lifetimeDays: number; shareDefault: boolean }
+type DeskProps = Actions & ReviewSettings & { ticket: Ticket; create: () => void }
+type TicketProps = Actions & ReviewSettings & { ticket: Ticket; decision: Decision }
 type Filter = 'All tickets' | 'High priority' | 'Needs specialist' | 'Memory matches'
 
-export function Desk({ state, update, openTicket, ticket, create }: DeskProps) {
+export function Desk({ state, update, openTicket, ticket, create, lifetimeDays, shareDefault }: DeskProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('All tickets')
   const [showFilters, setShowFilters] = useState(false)
@@ -25,7 +27,7 @@ export function Desk({ state, update, openTicket, ticket, create }: DeskProps) {
   const [closed, setClosed] = useState(resolved)
   const decision = ticketDecision(state, ticket)
   const count = Object.keys(state.resolved).length
-  const props = { state, update, openTicket: select, ticket, decision }
+  const props = { state, update, openTicket: select, ticket, decision, lifetimeDays, shareDefault }
 
   useEffect(() => {
     setClosed(resolved)
@@ -134,6 +136,7 @@ export function Desk({ state, update, openTicket, ticket, create }: DeskProps) {
             <span className="status pending"><Clock3 size={13}/>{state.escalations[ticket.id] ? 'Escalated' : 'Needs review'}</span>}
           <span className="divider"/><Priority ticket={ticket} full/>
           <span className="row"><Tag size={14}/>{ticket.category}</span>
+          {decision.language !== 'en' && <span className="row"><Languages size={15}/>{languageNames[decision.language]}</span>}
         </div>
         <section className="customer">
           <div className="row">
@@ -143,7 +146,7 @@ export function Desk({ state, update, openTicket, ticket, create }: DeskProps) {
           </div>
           <p>{ticket.message}</p>
         </section>
-        <Draft {...props} key={[ticket.id, decision.memory?.id, decision.blocked].join('-')}/>
+        <Draft {...props} key={[ticket.id, decision.memory?.id, decision.reason, resolved].join('-')}/>
       </div>
     </article>
     <aside className="context" key={'context-' + ticket.id} aria-label="Agent context">
@@ -167,21 +170,47 @@ function CopyTicket({ id }: { id: string }) {
   }}>{copied ? <Check size={14}/> : <Copy size={14}/>}</button>
 }
 
-function Draft({ state, update, openTicket, ticket, decision }: TicketProps) {
-  const { article, memory, fix, blocked } = decision
+const holds = {
+  expired: ['Expired', 'This fix has expired. Revalidate it or write a replacement.'],
+  incorrect: ['Incorrect', 'A reviewer flagged this fix as incorrect. It is excluded from suggestions.'],
+  conflict: ['Conflict', 'Two fixes disagree. Compare them in Memory or send a private reply.'],
+  retired: ['Retired', 'The previous fix was retired. Write a replacement before resolving.'],
+  translation: ['Translation needed', 'This revision has no approved translation for the customer. Review the original or send a private reply.'],
+  ambiguous: ['Multiple issues', 'Several issues matched. Ask a specialist to review the ticket.'],
+}
+
+function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shareDefault }: TicketProps) {
+  const { article, memory, fix, blocked, language, review } = decision
   const [body, setBody] = useState(fix)
   const [editing, setEditing] = useState(!fix)
   const [reason, setReason] = useState('')
   const [showEscalate, setShowEscalate] = useState(false)
-  const [share, setShare] = useState(Boolean(article))
+  const [choice, setChoice] = useState<boolean>()
+  const [error, setError] = useState('')
   const done = state.resolved[ticket.id]
   const note = state.escalations[ticket.id]
-  const changing = Boolean(article && (!memory || body.trim() !== memory.fix))
-  const next = [...state.extra, ...tickets].find(t => {
+  const conflict = decision.reason === 'conflict'
+  const changing = Boolean(article && !conflict && decision.reason !== 'translation' && (!memory || body.trim() !== fix))
+  const share = changing && (choice ?? shareDefault)
+  const next = done && [...state.extra, ...tickets].find(t => {
     if (state.resolved[t.id] || !article || ticket.agent === t.agent) return false
     return investigate(t, state.memories).article?.id === article.id
   })
   const approved = done?.createdId ? state.memories.find(m => m.id === done.createdId) : undefined
+  const status = approved && memoryStatus(approved)
+  function approve() {
+    const current = investigate(ticket, state.memories)
+    if (current.memory?.id !== memory?.id || current.reason !== decision.reason) {
+      setError('The source changed. Reopen this ticket to review the current fix.')
+      return
+    }
+    try {
+      const revised = resolveTicket(state, ticket, body, share, { lifetimeDays })
+      update(revised, !share ? 'Ticket resolved' : memory ? 'Both versions held for review' : 'Resolved and saved to memory')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save this review.')
+    }
+  }
 
   return <>
     {note && <div className="human-note"><b>Specialist review</b><p>{note}</p></div>}
@@ -193,28 +222,33 @@ function Draft({ state, update, openTicket, ticket, decision }: TicketProps) {
         {!done && !editing && <button className="edit text-button" onClick={() => setEditing(true)}><Pencil size={14}/>Edit</button>}
       </div>
       <div className="draft-inner">
-        {!done && !fix && <p className="caution">{blocked ? 'The previous fix was retired. Write a replacement before resolving.' :
-          'No single guide matched this ticket. Request a specialist or enter a one-time reply.'}</p>}
-        <p>Hi {ticket.name.split(' ')[0]},</p>
+        {!done && !fix && <div className="caution">
+          {decision.reason ? holds[decision.reason][1] : 'No single guide matched this ticket. Request a specialist or enter a one-time reply.'}
+          {review && <a className="text-button review-link" href={'#memory/' + review.id}>Review memory <ArrowUpRight size={14}/></a>}
+        </div>}
+        <p lang={language}>{greeting(ticket.name.split(' ')[0], language)}</p>
         {editing && !done ? <textarea aria-label="Resolution text" placeholder="Write the steps that solve this issue…" rows={5}
-          value={body} onChange={e => setBody(e.target.value)} maxLength={2000}/> : <p>{done?.fix ?? body}</p>}
+          lang={language} value={body} onChange={e => { setBody(e.target.value); setError('') }} maxLength={2000}/> : <p lang={language}>{done?.fix ?? body}</p>}
         {memory ? <button className="reference row" onClick={() => openTicket(memory.sourceId)}>
-          <Layers3 size={14}/>{body.trim() === memory.fix ? 'Reused fix' : 'Based on fix'} from #{memory.sourceId}<ArrowUpRight size={13}/>
-        </button> : article && <span className="reference row"><BookOpen size={14}/>{blocked || done?.escalated ? 'Specialist review' : 'Orbit help center'}</span>}
-        {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => setShare(e.target.checked)}/>
-          {memory ? 'Replace the shared fix with this revision' : 'Save this fix to shared memory'}</label>}
+          <Layers3 size={14}/>{body.trim() === localized(memory, language) ? 'Reused fix' : 'Based on fix'} from #{memory.sourceId}
+          {memory.language !== language && ' · ' + languageNames[memory.language] + ' → ' + languageNames[language]}<ArrowUpRight size={13}/>
+        </button> : article && <span className="reference row"><BookOpen size={14}/>{blocked || done?.heldFor || done?.escalated ? 'Specialist review' : 'Orbit help center'}</span>}
+        {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
+          {memory ? 'Submit this revision for comparison' : 'Save this fix to shared memory'}</label>}
+        {!done && share && memory && <p className="review-hint">This changes the approved fix. Both versions will pause until a reviewer chooses one.</p>}
+        {!done && error && <p role="alert" className="caution">{error}</p>}
       </div>
       {!done && <div className="draft-actions row between">
         {editing && fix ? <button className="text-button" onClick={() => { setBody(fix); setEditing(false) }}>Cancel edit</button> :
           !note ? <button className="secondary" onClick={() => setShowEscalate(true)}><CornerUpRight size={15}/>Escalate</button> : <span/>}
-        <button className="primary" disabled={!body.trim()}
-          onClick={() => update(resolveTicket(state, ticket, body, share), changing && share ? 'Resolved and saved to memory' : 'Ticket resolved')}>
+        <button className="primary" disabled={!body.trim()} onClick={approve}>
           <Check size={17}/>Approve &amp; resolve</button>
       </div>}
     </section>
     {done && <div className="after-review row between">
-      <span className="row"><ShieldCheck size={16}/>{approved ? approved.archived ? 'Fix retired' : 'Saved to memory' :
-        memory && memory.fix === done.fix ? 'Reused verified fix' : 'Resolved privately'}</span>
+      {approved ? <a className="text-button" href={'#memory/' + approved.id}>
+        <ShieldCheck size={16}/>{status === 'active' ? 'Saved to memory' : status === 'conflict' ? 'Compare conflicting fixes' : 'View memory history'}<ArrowUpRight size={14}/>
+      </a> : <span className="row"><ShieldCheck size={16}/>{done.reused ? 'Reused verified fix' : 'Resolved privately'}</span>}
       {next && <button className="text-button" onClick={() => openTicket(next.id)}>Similar ticket #{next.id}<ArrowRight size={15}/></button>}
     </div>}
     {showEscalate && <Dialog title="Escalate to a specialist" close={() => setShowEscalate(false)}>
@@ -231,41 +265,51 @@ function Draft({ state, update, openTicket, ticket, decision }: TicketProps) {
 }
 
 function Context({ state, ticket, openTicket, decision }: TicketProps) {
-  const { memory, article, blocked } = decision
+  const { memory, article, language, reason, review } = decision
   const done = state.resolved[ticket.id]
-  const saved = done?.createdId && state.memories.find(item => item.id === done.createdId)
-  const note = state.escalations[ticket.id]
-  const reused = Boolean(memory && decision.fix === memory.fix)
+  const saved = done?.createdId ? state.memories.find(item => item.id === done.createdId) : undefined
+  const source = saved ?? review ?? memory
+  const status = source && memoryStatus(source)
+  const hold = reason ?? (status && status !== 'active' ? status : undefined)
+  const originalHold = reason ?? done?.heldFor
+  const reused = done ? done.reused : Boolean(memory)
+  const translated = memory && memory.language !== language && reused
   const replyOrigin = memory
     ? reused ? ticket.agent + ' reused the shared fix' : 'A reviewer adapted the shared fix'
-    : article ? ticket.agent + ' reviewed the guide' : 'A reviewer supplied a one-time reply'
+    : originalHold ? 'A reviewer supplied a replacement' : article ? ticket.agent + ' reviewed the guide' : 'A reviewer supplied a one-time reply'
   const timeline = [
     [Search, 'Searched context', 'Shared fixes and help center'],
-    [memory ? Layers3 : FileText, memory ? 'Found a verified fix' : blocked ? 'Excluded retired fix' : article ? 'Found a guide' : 'No clear match',
-      memory ? 'Learned by ' + memory.agent + ' on #' + memory.sourceId : article?.category ?? 'A specialist is needed'],
+    [originalHold ? ShieldAlert : memory ? Layers3 : FileText,
+      originalHold ? 'Reuse paused' : memory ? 'Found a verified fix' : article ? 'Found a guide' : 'No clear match',
+      originalHold ? holds[originalHold][0] : memory ? 'Learned by ' + memory.agent + ' on #' + memory.sourceId : article?.category ?? 'A specialist is needed'],
+    ...(translated ? [[Languages, 'Approved translation', languageNames[memory.language] + ' → ' + languageNames[language]] as const] : []),
+    ...(state.escalations[ticket.id] ? [[UserRound, 'Escalated for review', 'Specialist requested'] as const] : []),
     ...(decision.fix ? [[ClipboardCheck, done?.escalated ? 'Specialist reply' : 'Prepared reply', replyOrigin] as const] : []),
-    ...(note ? [[UserRound, 'Escalated for review', 'Specialist requested'] as const] : []),
     [done ? CircleCheck : CircleDashed, done ? 'Approved and resolved' : 'Awaiting approval',
-      done ? done.createdId ? 'Saved to shared memory' : reused ? 'Reused approved fix' : 'Resolved privately' : 'Human review required'],
+      done ? saved ? 'Shared for review' : reused ? 'Reused approved fix' : 'Resolved privately' : 'Human review required'],
   ] as const
 
   return <>
     <section className="source-box">
       <div className="source-title row between"><b>Shared memory</b>
-        <span className={'status ' + (memory || (saved && !saved.archived) ? 'good' : 'muted')}>
-          {memory ? <><Check size={13} strokeWidth={2.7}/>Match</> : saved ? saved.archived ? 'Retired' : 'Saved' : blocked ? 'Retired' : 'No match'}
+        <span className={'status ' + (hold ? 'pending' : source ? 'good' : 'muted')}>
+          {hold ? holds[hold][0] : saved ? 'Saved' : memory ? <><Check size={13} strokeWidth={2.7}/>Match</> : 'No match'}
         </span>
       </div>
-      {memory ? <>
+      {memory && !saved && <>
         <Handoff from={memory.agent} to={ticket.agent}/>
         <button className="source-detail" onClick={() => openTicket(memory.sourceId)}>
           <strong>{article?.title}</strong>
           <span className="row">Source ticket #{memory.sourceId}<ArrowUpRight size={14}/></span>
         </button>
-      </> : saved ? <p>{saved.archived ? 'This fix is kept for history and excluded from new replies.' :
-        ticket.agent + ' learned this fix after review. Other agents can now reuse it.'}</p> :
-        <p>{blocked ? 'This fix was withdrawn. A reviewer must supply a new one.' :
-        'No approved fix was found for this issue.'}</p>}
+      </>}
+      {hold ? <p>{done ? 'This version is no longer used in new drafts. The approved reply stays on record.' : holds[hold][1]}</p>
+        : saved ? <p>{ticket.agent} learned this fix after review. Other agents can now reuse it.</p>
+        : !memory && <p>No approved fix was found for this issue.</p>}
+      {source && <a className="source-review row between" href={'#memory/' + source.id}>
+        <span className="row"><ShieldCheck size={15}/>{hold === 'conflict' ? 'Compare fixes' : hold === 'translation' ? 'Review translations' : 'Review memory'}</span>
+        <ArrowUpRight size={14}/>
+      </a>}
     </section>
     {article && <details className="knowledge">
       <summary className="row"><BookOpen size={17}/><span>Knowledge base</span><span className="number">1</span><ChevronDown size={15}/></summary>

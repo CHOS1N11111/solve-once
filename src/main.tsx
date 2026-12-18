@@ -3,13 +3,16 @@ import { createRoot } from 'react-dom/client'
 import { ArrowRight, ChartColumn, CircleHelp, Inbox, Layers3, RotateCcw, HardDrive, Check, Workflow } from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
+import './profile.css'
 import { tickets } from './data.ts'
-import { initialWorkspace, newTicket, type Workspace } from './workspace.ts'
+import { initialWorkspace, memoryStatus, newTicket, upgradeWorkspace, type Workspace } from './workspace.ts'
 import { Desk } from './Desk.tsx'
 import { Library } from './Library.tsx'
 import { Insights } from './Insights.tsx'
 import { HandoffPage } from './HandoffPage.tsx'
 import { Dialog } from './ui.tsx'
+import { ProfileMenu, ProfilePage, EditProfileDialog, SettingsDialog } from './Profile.tsx'
+import { restorePreferences, savePreferences, type Preferences } from './preferences.ts'
 
 const storageKey = 'solve-once:workspace:v1'
 const navigation = [
@@ -28,21 +31,41 @@ export type Actions = {
 function restore(): Workspace {
   try {
     const state = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (state && Array.isArray(state.memories) && Array.isArray(state.extra) && state.resolved && state.escalations) return state
+    if (state && Array.isArray(state.memories) && Array.isArray(state.extra) && state.resolved && state.escalations) {
+      return upgradeWorkspace(state)
+    }
   } catch { /* Storage may be unavailable in private browsing. */ }
   return initialWorkspace()
 }
 
 function App() {
   const [state, setState] = useState(restore)
+  const [preferences, setPreferences] = useState(restorePreferences)
   const [hash, setHash] = useState(location.hash)
-  const [modal, setModal] = useState<'help' | 'reset' | 'new' | null>(null)
+  const [modal, setModal] = useState<'help' | 'reset' | 'new' | 'edit-profile' | 'settings' | null>(null)
   const [notice, setNotice] = useState('')
   const [session, setSession] = useState(0)
   const [section, id] = hash.slice(1).split('/')
-  const page = navigation.find(item => item[0] === section)?.[0] ?? 'inbox'
+  const page = section === 'profile' ? 'profile' : navigation.find(item => item[0] === section)?.[0] ?? 'inbox'
   const selected = [...state.extra, ...tickets].find(t => t.id === id) ?? tickets[0]
 
+  useEffect(() => {
+    // Persist the initial review window once so refreshing never extends its lifetime.
+    try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Session only. */ }
+    const synchronize = (event: StorageEvent) => {
+      if (event.key === storageKey) setState(restore())
+    }
+    window.addEventListener('storage', synchronize)
+    return () => window.removeEventListener('storage', synchronize)
+  }, [])
+  useEffect(() => {
+    const now = Date.now()
+    const next = Math.min(...state.memories.filter(m => memoryStatus(m, now) === 'active').map(m => m.expiresAt))
+    if (!Number.isFinite(next)) return
+    // Browser timers have a signed 32-bit limit. Recheck long windows after a day.
+    const timer = window.setTimeout(() => setState(last => ({ ...last })), Math.min(next - now + 1, 86_400_000))
+    return () => window.clearTimeout(timer)
+  }, [state])
   useEffect(() => {
     const go = () => setHash(location.hash)
     window.addEventListener('hashchange', go)
@@ -70,6 +93,13 @@ function App() {
   }
   const actions: Actions = { state, update, openTicket }
 
+  function changePreferences(next: Preferences) {
+    setPreferences(next)
+    const saved = savePreferences(next)
+    setNotice(saved ? 'Demo preferences saved locally' : 'Storage unavailable. Preferences will last only until this tab reloads.')
+    close()
+  }
+
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -91,17 +121,36 @@ function App() {
         <span className="demo"><span className="dot"/>Local demo</span>
         <button className="icon" aria-label="Demo guide" title="Demo guide" onClick={() => setModal('help')}><CircleHelp size={19}/></button>
         <span className="divider"/>
-        <span className="profile row" title="Alex Rivers · Demo reviewer"><span className="avatar">AR</span></span>
+        <ProfileMenu profile={preferences.profile} edit={() => setModal('edit-profile')}
+          settings={() => setModal('settings')} help={() => setModal('help')} reset={() => setModal('reset')}/>
       </div>
     </header>
-    {page === 'inbox' && <Desk key={session} {...actions} ticket={selected} create={() => setModal('new')}/>}
-    {page === 'memory' && <Library {...actions}/>}
+    {page === 'inbox' && <Desk key={session} {...actions} ticket={selected} create={() => setModal('new')}
+      lifetimeDays={preferences.lifetimeDays} shareDefault={preferences.shareDefault}/>}
+    {page === 'memory' && <Library {...actions} lifetimeDays={preferences.lifetimeDays} memoryId={id}/>}
+    {page === 'profile' && <ProfilePage profile={preferences.profile} state={state} openTicket={openTicket}
+      edit={() => setModal('edit-profile')} settings={() => setModal('settings')}/>}
     {page === 'handoff' && <HandoffPage/>}
     {page === 'insights' && <Insights {...actions}/>}
     {notice && <div className="toast row" role="status"><Check size={16}/>{notice}</div>}
+    {modal === 'edit-profile' && <EditProfileDialog preferences={preferences} save={changePreferences} close={close}/>}
+    {modal === 'settings' && <SettingsDialog preferences={preferences} save={changePreferences} close={close}/>}
     {modal === 'new' && <Dialog title="New ticket" close={close}>
       <p>Use fictional details. Tickets stay in this browser.</p>
       <form onSubmit={create}>
+        <div className="ticket-examples row">Load an example
+          {[
+            ['Chinese', 'CSV \u5bfc\u51fa\u5361\u4f4f', '\u6574\u4e2a\u9879\u76ee\u7684\u4efb\u52a1\u5bfc\u51fa\u5230 99% \u5c31\u5361\u4f4f\u4e86\uff0c\u600e\u4e48\u529e\uff1f'],
+            ['Spanish', 'Error al exportar CSV', 'La exportaci\u00f3n de todas las tareas se detiene al 99%. \u00bfC\u00f3mo puedo terminarla?'],
+          ].map(([label, subject, message]) => <button type="button" key={label} onClick={event => {
+            const fields = event.currentTarget.form!.elements
+            const body = fields.namedItem('message') as HTMLTextAreaElement
+            const title = fields.namedItem('subject') as HTMLInputElement
+            title.value = subject
+            body.value = message
+            body.setCustomValidity('')
+          }}>{label}</button>)}
+        </div>
         <label>Subject<input name="subject" placeholder="What went wrong?" required maxLength={100} pattern=".*\S.*"/></label>
         <label>Customer message<textarea name="message" required maxLength={1500} rows={5}
           onChange={e => e.target.setCustomValidity(e.target.value.trim() ? '' : 'Add a message.')}

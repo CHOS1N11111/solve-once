@@ -1,0 +1,39 @@
+.ticket-examples { flex-wrap: wrap; font-size: 12px; color: var(--muted) }
+.ticket-examples button, .variant-tabs button {
+  background: #f3f4f9; color: var(--body); font-size: 12px; padding: 7px 11px; border-radius: 7px;
+}
+.ticket-examples button:hover, .variant-tabs button:hover, .variant-tabs button[aria-pressed="true"] {
+  color: var(--purple); background: var(--tint);
+}
+.draft-inner .caution { margin: 0 0 14px; line-height: 1.6 }
+.draft-inner .review-link { width: fit-content; margin-top: 5px; color: #79450f; text-decoration: underline }
+.draft-inner .review-hint { font-size: 12px; margin: 7px 0 0 22px; color: var(--muted) }
+.draft-inner .caution[role="alert"] { margin: 15px 0 0 }
+.source-review { padding: 12px 16px; font-size: 12px; color: var(--purple); font-weight: 555; border-top: 1px solid var(--line) }
+.source-review:hover { background: #f9f8ff }
+.memory-card .memory-facts { flex-wrap: wrap; margin-top: auto; gap: 8px }
+.memory-card footer { flex-wrap: wrap; margin-top: 1px }
+.memory-card footer .text-button { gap: 2px }
+.memory-note { color: #984719; border-left: 2px solid #f4ca8b; padding-left: 10px }
+.memory-review h3 { margin: 20px 0 10px; line-height: 1.45 }
+.memory-review .review-origin { gap: 14px; flex-wrap: wrap }
+.memory-review .variant-tabs { margin-top: 18px; flex-wrap: wrap }
+.memory-review .review-copy { padding: 14px; background: #f7f8fc; border-radius: 9px; white-space: pre-wrap }
+.memory-review .review-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 9px; margin-top: 20px }
+.memory-review .review-tools button { justify-content: flex-start }
+.memory-review .review-tools .warn { color: #a52c3f }
+.memory-review label.proposal {
+  display: flex; gap: 12px; align-items: flex-start; cursor: pointer; padding: 14px;
+  border: 1px solid var(--line); border-radius: 10px; font-weight: 440; line-height: 1.55;
+}
+.memory-review label.proposal:has(:checked) { background: #f8f7ff; border-color: #9588ee }
+.proposal input { accent-color: var(--purple); margin: 3px 0 0; flex: none; width: 16px; height: 16px }
+.proposal span[lang] { display: block; margin-top: 5px; overflow-wrap: anywhere; white-space: pre-wrap }
+.memory-review .fine { font-size: 12px }
+@media (max-width: 500px) {
+  .library-bar .tabs { justify-content: space-between; width: 100%; gap: 5px }
+  .library-bar .tabs button { font-size: 12px; gap: 4px }
+  .memory-card { padding: 17px }
+  .review-origin { justify-content: space-between }
+  .memory-review .modal-actions button { padding: 0 11px; font-size: 12px }
+}

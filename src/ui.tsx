@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
-import { X, SignalHigh, SignalMedium, SignalLow, Check, Layers3 } from 'lucide-react'
+import { X, Flag, Check, Layers3 } from 'lucide-react'
 import type { Ticket } from './data.ts'
 
 const colors = [
@@ -15,9 +15,10 @@ export function Avatar({ ticket }: { ticket: Ticket }) {
 }
 
 export function Priority({ ticket, full = false }: { ticket: Ticket; full?: boolean }) {
-  const Icon = { High: SignalHigh, Normal: SignalMedium, Low: SignalLow }[ticket.priority]
-  return <span className={'priority ' + ticket.priority.toLowerCase()} title={ticket.priority + ' priority'}>
-    <Icon size={17} strokeWidth={3} />{full && ticket.priority + ' priority'}
+  const label = ticket.priority + ' priority'
+  return <span className={'priority ' + ticket.priority.toLowerCase()} title={label}>
+    <Flag size={full ? 15 : 13} fill={ticket.priority === 'Low' ? 'none' : 'currentColor'} aria-hidden="true"/>
+    <span className={full ? undefined : 'visually-hidden'}>{label}</span>
   </span>
 }
 

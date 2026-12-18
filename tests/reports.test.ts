@@ -91,12 +91,14 @@ test('repeat misses and unrecognized failures can be self-reported without hits'
   delete miss.samples[1].sourceId;
   delete miss.samples[1].sourceAgent;
   miss.samples[1].correct = false;
+  miss.samples[1].steps = ['Search shared context', 'Identify issue', 'Verify approved receipt', 'Prepare guide response', 'Simulate fixture approval'];
   assert.deepEqual(parseReport(JSON.stringify(miss)), miss);
   const unknown = structuredClone(pair);
   for (const sample of unknown.samples) {
     sample.issue = 'unrecognized'; sample.phase = 'first'; sample.correct = false;
     delete sample.sourceId; delete sample.sourceAgent;
     sample.steps = ['Search shared context', 'Identify issue', 'Flag for human review', 'Count support context', 'Score response'];
+    delete sample.baseline;
   }
   assert.deepEqual(parseReport(JSON.stringify(unknown)), unknown);
 });

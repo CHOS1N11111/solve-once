@@ -1,4 +1,10 @@
 import { articles, tickets, type Article, type Ticket } from './data.ts'
+import { detectLanguage, findIssues, guideFix, type Language } from './languages.ts'
+
+export const day = 86_400_000
+export const languages: Language[] = ['en', 'zh', 'es']
+type Reviewer = 'alex' | 'sample'
+export type MemoryStatus = 'active' | 'expired' | 'incorrect' | 'retired' | 'conflict'
 
 export type Memory = {
   id: string
@@ -7,6 +13,14 @@ export type Memory = {
   fix: string
   agent: Ticket['agent']
   archived: boolean
+  reviewedBy: Reviewer
+  reviewedAt: number
+  expiresAt: number
+  language: Language
+  translations: Partial<Record<Language, string>>
+  flag?: 'incorrect' | 'conflict'
+  note?: string
+  replaces?: string
 }
 
 type Resolution = {
@@ -15,6 +29,10 @@ type Resolution = {
   usedId?: string
   createdId?: string
   escalated: boolean
+  reviewedBy: Reviewer
+  language: Language
+  reused: boolean
+  heldFor?: Decision['reason']
 }
 
 export type Workspace = {
@@ -28,28 +46,85 @@ export type Decision = {
   article?: Article
   memory?: Memory
   fix: string
+  language: Language
   blocked: boolean
+  reason?: Exclude<MemoryStatus, 'active'> | 'translation' | 'ambiguous'
+  review?: Memory
+}
+
+type Review = { now?: number; lifetimeDays?: number; reviewedBy?: Reviewer }
+const sourceTickets = ['1013', '1015', '1017', '1019', '1020', '1022', '1024', '1034', '1036']
+
+function validity(options: Review) {
+  const reviewedAt = options.now ?? Date.now()
+  const days = options.lifetimeDays ?? 30
+  if (![7, 30, 90].includes(days)) throw new Error('Invalid review period.')
+  return { reviewedBy: options.reviewedBy ?? 'alex', reviewedAt, expiresAt: reviewedAt + days * day }
+}
+
+export function memoryStatus(memory: Memory, now = Date.now()): MemoryStatus {
+  if (memory.flag === 'incorrect') return 'incorrect'
+  if (memory.archived) return 'retired'
+  if (memory.flag === 'conflict') return 'conflict'
+  if (!Number.isFinite(memory.expiresAt) || memory.expiresAt <= now) return 'expired'
+  return 'active'
 }
 
 export function emptyWorkspace(): Workspace {
   return { extra: [], memories: [], resolved: {}, escalations: {} }
 }
 
-// Require one unambiguous issue family before reusing any approved text.
+function issueText(ticket: Ticket) {
+  return ticket.subject + ' ' + ticket.message
+}
+
 export function match(ticket: Ticket): Article | undefined {
-  const text = ' ' + (ticket.subject + ' ' + ticket.message).toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' '
-  const matches = articles.filter(article =>
-    article.terms.every(group => group.some(term => text.includes(' ' + term + ' '))))
+  const matches = findIssues(issueText(ticket))
   return matches.length === 1 ? matches[0] : undefined
 }
 
-export function investigate(ticket: Ticket, memories: Memory[]): Decision {
-  const article = match(ticket)
-  const versions = memories.filter(m => m.articleId === article?.id)
-  const memory = versions.find(m => !m.archived)
-  // A withdrawn fix must not return through the original playbook.
-  const blocked = !memory && versions.length > 0
-  return { article, memory, blocked, fix: blocked ? '' : memory?.fix ?? article?.fix ?? '' }
+// Only exact guide text has vetted equivalents. A revision starts with one approved language.
+function translations(article: Article, language: Language, fix: string): Memory['translations'] {
+  if (guideFix(article, language) !== fix) return {}
+  return Object.fromEntries(languages.filter(lang => lang !== language).map(lang => [lang, guideFix(article, lang)]))
+}
+
+export function localized(memory: Memory, language: Language) {
+  return (memory.language === language ? memory.fix : memory.translations[language]) ?? ''
+}
+
+// A withdrawal covers every language of that version, even if text is pasted into a different field.
+function checkCorrection(state: Workspace, articleId: string, fix: string, variants: Memory['translations'] = {}) {
+  const normalize = (text: string) => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  const proposed = new Set([fix, ...Object.values(variants)].map(normalize))
+  for (const memory of state.memories) {
+    if (memory.articleId !== articleId || memory.flag !== 'incorrect') continue
+    if ([memory.fix, ...Object.values(memory.translations)].some(text => proposed.has(normalize(text)))) {
+      throw new Error('A reported mistake cannot be shared again. Correct the text first.')
+    }
+  }
+}
+
+export function investigate(ticket: Ticket, memories: Memory[], now = Date.now()): Decision {
+  const language = detectLanguage(issueText(ticket))
+  const matches = findIssues(issueText(ticket))
+  if (matches.length !== 1) {
+    return { language, blocked: matches.length > 1, reason: matches.length ? 'ambiguous' : undefined, fix: '' }
+  }
+  const article = matches[0]
+  const versions = memories.filter(m => m.articleId === article.id)
+  if (!versions.length) return { language, article, blocked: false, fix: guideFix(article, language) }
+
+  // An unresolved conflict invalidates the entire issue, regardless of array order.
+  const candidates = versions.filter(m => ['active', 'conflict'].includes(memoryStatus(m, now)))
+  const review = candidates[0] ?? versions.find(m => !m.archived) ?? versions[0]
+  const status = memoryStatus(review, now)
+  const blocked = { article, language, blocked: true, review, fix: '' }
+  if (candidates.length > 1) return { ...blocked, reason: 'conflict' }
+  if (status !== 'active') return { ...blocked, reason: status }
+  const fix = localized(review, language)
+  if (!fix) return { ...blocked, reason: 'translation' }
+  return { article, language, blocked: false, memory: review, fix }
 }
 
 export function escalate(state: Workspace, ticket: Ticket, reason: string): Workspace {
@@ -57,37 +132,136 @@ export function escalate(state: Workspace, ticket: Ticket, reason: string): Work
   return { ...state, escalations: { ...state.escalations, [ticket.id]: reason.trim() } }
 }
 
-export function archiveMemory(state: Workspace, id: string): Workspace {
-  return { ...state, memories: state.memories.map(m => m.id === id ? { ...m, archived: true } : m) }
+function current(state: Workspace, id: string, allowed: MemoryStatus[], now = Date.now()) {
+  const memory = state.memories.find(m => m.id === id)
+  if (!memory || !allowed.includes(memoryStatus(memory, now))) throw new Error('This version is no longer available for that action.')
+  return memory
 }
 
-export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, share = true): Workspace {
+function revise(state: Workspace, id: string, patch: Partial<Memory>): Workspace {
+  return { ...state, memories: state.memories.map(m => m.id === id ? { ...m, ...patch } : m) }
+}
+
+export function archiveMemory(state: Workspace, id: string): Workspace {
+  current(state, id, ['active', 'expired'])
+  return revise(state, id, { archived: true })
+}
+
+export function markIncorrect(state: Workspace, id: string, reason: string, now = Date.now()): Workspace {
+  current(state, id, ['active', 'expired'], now)
+  if (!reason.trim()) throw new Error('Explain the error before withdrawing this fix.')
+  return revise(state, id, { archived: true, flag: 'incorrect', note: reason.trim() })
+}
+
+export function expireMemory(state: Workspace, id: string, now = Date.now()): Workspace {
+  current(state, id, ['active'], now)
+  return revise(state, id, { expiresAt: now })
+}
+
+export function approveTranslation(state: Workspace, id: string, language: Language, text: string, now = Date.now()): Workspace {
+  const memory = current(state, id, ['active'], now)
+  if (localized(memory, language) || !text.trim() || text.trim().length > 2000) throw new Error('Choose a missing language and provide its translation.')
+  checkCorrection(state, memory.articleId, text)
+  return revise(state, id, { translations: { ...memory.translations, [language]: text.trim() } })
+}
+
+// Revalidate an expired fix, replace a withdrawn one or approve a correction.
+// Published replies retain their original memory IDs and text.
+export function reviseMemory(state: Workspace, id: string, text: string, options: Review = {}): Workspace {
+  const original = current(state, id, ['active', 'expired', 'incorrect'], options.now)
+  const fix = text.trim()
+  const same = fix === original.fix
+  if (!fix || fix.length > 2000 || (same && memoryStatus(original, options.now) !== 'expired')) {
+    throw new Error('A correction needs a different, nonempty fix.')
+  }
+  const related = state.memories.filter(m => m.articleId === original.articleId)
+  if (related[0].id !== id || related.some(m => m.id !== id && !m.archived)) throw new Error('Review the current version instead.')
+  const article = articles.find(a => a.id === original.articleId)!
+  const replacement: Memory = {
+    id: 'revision-' + (state.memories.length + 1), articleId: original.articleId,
+    sourceId: original.sourceId, agent: original.agent, archived: false, replaces: id,
+    language: original.language, fix, ...validity(options),
+    translations: same ? original.translations : translations(article, original.language, fix),
+  }
+  checkCorrection(state, original.articleId, fix, replacement.translations)
+  const previous = revise(state, id, { archived: true })
+  return { ...previous, memories: [replacement, ...previous.memories] }
+}
+
+export function resolveConflict(state: Workspace, id: string, options: Review = {}): Workspace {
+  const winner = current(state, id, ['conflict'], options.now)
+  checkCorrection(state, winner.articleId, winner.fix, winner.translations)
+  const history = state.memories.filter(m => m.id !== id).map(m => {
+    if (m.articleId !== winner.articleId || m.archived) return m
+    return { ...m, flag: undefined, archived: true, note: 'Superseded during conflict review.' }
+  })
+  return { ...state, memories: [{ ...winner, flag: undefined, ...validity(options) }, ...history] }
+}
+
+export function rejectConflict(state: Workspace, id: string, reason: string): Workspace {
+  const candidate = current(state, id, ['conflict'])
+  if (!reason.trim()) throw new Error('Explain why none of the proposals can be reused.')
+  return { ...state, memories: state.memories.map(memory =>
+    memory.articleId === candidate.articleId && memoryStatus(memory) === 'conflict'
+      ? { ...memory, archived: true, flag: 'incorrect' as const, note: reason.trim() }
+      : memory) }
+}
+
+export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, share = true, options: Review = {}): Workspace {
   fix = fix.trim()
   if (!fix || fix.length > 2000 || state.resolved[ticket.id]) throw new Error('Invalid or duplicate resolution.')
-  const { memory, article } = investigate(ticket, state.memories)
+  const { memory, article, language, reason, fix: suggestion } = investigate(ticket, state.memories, options.now)
+  const reused = Boolean(memory && fix === suggestion)
   const resolution: Resolution = {
     fix, articleId: article?.id, usedId: memory?.id, escalated: Boolean(state.escalations[ticket.id]),
+    reviewedBy: options.reviewedBy ?? 'alex', language, reused, heldFor: reason,
   }
   let memories = state.memories
-  if (share && article && fix !== memory?.fix) {
-    if (memory) memories = archiveMemory(state, memory.id).memories
+  if (share && article && !reused) {
+    if (reason === 'conflict' || reason === 'translation') throw new Error('Review the existing memory first.')
+    const variants = translations(article, language, fix)
+    checkCorrection(state, article.id, fix, variants)
+    if (memory) {
+      memories = revise(state, memory.id, { flag: 'conflict' }).memories
+    } else {
+      memories = memories.map(m => m.articleId === article.id && !m.archived ? { ...m, archived: true } : m)
+    }
     resolution.createdId = 'fix-' + ticket.id
     memories = [{
-      id: resolution.createdId, articleId: article.id, agent: ticket.agent,
-      fix, sourceId: ticket.id, archived: false,
+      id: resolution.createdId, articleId: article.id, agent: ticket.agent, language, fix,
+      sourceId: ticket.id, archived: false, ...validity(options), translations: variants,
+      flag: memory ? 'conflict' : undefined,
     }, ...memories]
   }
   return { ...state, memories, resolved: { ...state.resolved, [ticket.id]: resolution } }
 }
 
-// Reconstruct a small review history through the same approval path as the inbox.
-export function initialWorkspace(): Workspace {
+export function initialWorkspace(now = Date.now()): Workspace {
   let state = emptyWorkspace()
-  for (const index of [35, 33, 31, 29, 28, 26, 24, 14, 12]) {
-    const ticket = tickets[index]
-    state = resolveTicket(state, ticket, investigate(ticket, state.memories).fix)
+  for (const id of sourceTickets) {
+    const ticket = tickets.find(t => t.id === id)!
+    state = resolveTicket(state, ticket, investigate(ticket, state.memories, now).fix, true, { reviewedBy: 'sample', now })
   }
   return state
+}
+
+// Earlier workspaces had no review dates. Start their first review window once on upgrade.
+export function upgradeWorkspace(state: Workspace, now = Date.now()): Workspace {
+  const reviewer = (id: string): Reviewer => sourceTickets.includes(id) ? 'sample' : 'alex'
+  const memories = state.memories.map(memory => {
+    if (memory.language && memory.translations && memory.reviewedAt != null) return { ...memory }
+    const article = articles.find(a => a.id === memory.articleId)
+    return { ...memory, ...validity({ now, reviewedBy: reviewer(memory.sourceId) }), language: 'en' as const,
+      translations: article ? translations(article, 'en', memory.fix) : {} }
+  })
+  for (const article of articles) {
+    const competing = memories.filter(m => m.articleId === article.id && !m.archived && memoryStatus(m, now) !== 'expired')
+    if (competing.length > 1) for (const memory of competing) memory.flag = 'conflict'
+  }
+  const resolved = Object.fromEntries(Object.entries(state.resolved).map(([id, r]) => [id,
+    r.language ? r : { ...r, reviewedBy: reviewer(id), language: 'en' as const,
+      reused: Boolean(r.usedId && memories.find(m => m.id === r.usedId)?.fix === r.fix) }]))
+  return { ...state, memories, resolved }
 }
 
 export function newTicket(state: Workspace, subject: string, message: string): Ticket {
@@ -102,7 +276,7 @@ export function newTicket(state: Workspace, subject: string, message: string): T
 }
 
 export function reuseCount(state: Workspace, memory: Memory) {
-  return Object.values(state.resolved).filter(r => r.usedId === memory.id && r.fix === memory.fix).length
+  return Object.values(state.resolved).filter(r => r.usedId === memory.id && r.reused).length
 }
 
 export function ticketDecision(state: Workspace, ticket: Ticket): Decision {
@@ -111,6 +285,6 @@ export function ticketDecision(state: Workspace, ticket: Ticket): Decision {
   return {
     article: articles.find(a => a.id === result.articleId),
     memory: state.memories.find(m => m.id === result.usedId),
-    fix: result.fix, blocked: false,
+    language: result.language, fix: result.fix, blocked: false,
   }
 }

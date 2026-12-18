@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { articles, expected, tickets, type Ticket } from '../src/data.ts';
 import {
-  archiveMemory, emptyWorkspace, escalate, initialWorkspace, investigate, match, resolveTicket,
+  archiveMemory, emptyWorkspace, escalate, initialWorkspace, investigate, match, resolveConflict, resolveTicket,
   type Memory, type Workspace,
 } from '../src/workspace.ts';
 
@@ -76,11 +76,18 @@ test('approving the same fix on another ticket does not duplicate memory', () =>
   assert.ok(repeated.resolved[newest.id]);
 });
 
-test('approving a replacement retires the previous version and reuses the new fix', () => {
+test('a competing approval pauses reuse until an explicit conflict review selects the replacement', () => {
   const approved = resolveTicket(emptyWorkspace(), oldest, editedFix);
   const oldMemory = active(approved)[0];
   assert.ok(oldMemory);
-  const replacement = resolveTicket(approved, newest, replacementFix);
+  const conflict = resolveTicket(approved, newest, replacementFix);
+  const paused = investigate(oldest, conflict.memories);
+  assert.equal(paused.blocked, true);
+  assert.equal(paused.reason, 'conflict');
+  assert.equal(paused.fix, '');
+  const replacementId = conflict.resolved[newest.id]?.createdId;
+  assert.ok(replacementId);
+  const replacement = resolveConflict(conflict, replacementId);
   assert.equal(replacement.memories.find((entry) => entry.id === oldMemory.id)?.archived, true);
   assert.equal(active(approved)[0]?.archived, false);
   assert.equal(active(replacement).length, 1);

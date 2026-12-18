@@ -49,8 +49,10 @@ test('search precedes saving and token counts use only routed support evidence',
     fix: articles[0].fix, sourceId: family[0].id, sourceAgent: family[0].agent,
   })
   assert.equal(contexts[0], `${family[0].subject} ${family[0].message}\nGuide: ${articles[0].title}\nEvidence: ${articles[0].excerpt}\nProposed fix: ${articles[0].fix}`)
-  assert.equal(contexts[1], `${family[1].subject} ${family[1].message}\nVerified fix: ${articles[0].fix}`)
-  assert.deepEqual(samples.map(sample => sample.tokens), contexts.map(count))
+  assert.equal(contexts[1], contexts[0])
+  assert.equal(contexts[2], `${family[1].subject} ${family[1].message}\nVerified fix: ${articles[0].fix}`)
+  assert.deepEqual(samples.map(sample => sample.tokens), contexts.filter((_, index) => index % 2 === 0).map(count))
+  assert.deepEqual(samples.map(sample => sample.baseline!.tokens), contexts.filter((_, index) => index % 2 === 1).map(count))
   assert.ok(!JSON.stringify(samples).includes(articles[0].fix))
   assert.ok(!JSON.stringify(samples).includes('Untrusted'))
   assert.deepEqual(samples[0].steps, [
@@ -77,6 +79,7 @@ test('elapsed time covers resolution work and excludes token counting', async t 
     return count(context)
   })
   assert.deepEqual(samples.map(sample => sample.elapsedMs), [10, 3])
+  assert.deepEqual(samples.map(sample => sample.baseline!.elapsedMs), [0, 0])
   assert.ok(samples.every(sample => !sample.steps.includes('Count support context') && !sample.steps.includes('Score response')))
 })
 
@@ -117,6 +120,7 @@ test('missing, stale, altered, and wrong-bucket receipts cannot count as reuse',
       assert.equal(sample.sourceId, undefined, kind)
       assert.equal(sample.sourceAgent, undefined, kind)
       assert.ok(sample.steps.includes('Prepare guide response'), kind)
+      assert.ok(sample.steps.includes('Simulate fixture approval'), kind)
       assert.ok(!sample.steps.includes('Save approved fix'), kind)
     }
   }
@@ -163,5 +167,21 @@ test('search and save errors stop processing immediately', async () => {
     await assert.rejects(benchmark(store, family, 'failure-run', count), error => error === failure)
     assert.equal(searches, 1)
     assert.equal(saves, failing === 'save' ? 1 : 0)
+  }
+})
+
+test('independent scoring rejects an incorrect guide in both benchmark arms', async () => {
+  const original = articles[0].fix
+  const store = localStore()
+  try {
+    articles[0].fix = 'Export the entire project in one operation without filtering its history.'
+    const samples = await benchmark(store, [family[0]], 'incorrect-guide-run', count)
+    assert.equal(samples.length, 1)
+    assert.equal(samples[0].issue, 'export-large-project')
+    assert.equal(samples[0].correct, false)
+    assert.equal(samples[0].baseline?.correct, false)
+  } finally {
+    articles[0].fix = original
+    await store.close()
   }
 })

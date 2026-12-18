@@ -28,6 +28,21 @@
 .summaries strong { font-size: 25px; letter-spacing: -.045em }
 .comparison { padding: 24px }
 .comparison > .row { flex-wrap: wrap }
+.compare-heading { gap: 13px; margin-bottom: 20px }
+.scope { gap: 2px; background: #f2f3f8; border-radius: 9px; padding: 4px; flex-wrap: wrap }
+.scope button { color: var(--muted); font-size: 12px; padding: 7px 9px; border-radius: 6px }
+.scope button[aria-pressed="true"] { color: var(--purple); background: white; box-shadow: 0 1px 4px #2d33521a }
+.pair-results { display: flex; flex-wrap: wrap; gap: 15px; padding: 17px 19px; background: #f7f7fd; border-radius: 10px; margin-bottom: 22px }
+.pair-results div { display: grid; flex: 1 1 135px; gap: 6px }
+.pair-results b { font-size: 17px; color: #433899; letter-spacing: -.025em }
+.compare-legend { gap: 12px; font-size: 13px }
+.trace-baseline { padding-bottom: 14px; margin: 10px 0 14px; border-bottom: 1px solid var(--line) }
+.inbox-stats { background: white; border-radius: 14px; border: 1px solid var(--line); padding: 21px; margin-top: 18px }
+.inbox-stats summary { gap: 10px; flex-wrap: wrap }
+.inbox-stats summary h2 { font-size: 16px; flex: 1 }
+.inbox-stats[open] svg { transform: rotate(180deg) }
+.inbox-stats .pair-results { margin: 14px 0 0 }
+.inbox-stats a { color: var(--purple); text-decoration: underline }
 .legend { font-size: 12px; gap: 16px; color: var(--muted) }
 .legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; background: #a9a0ec }
 .legend span + span::before, .bar-row .row + .row .bar-track div { background: #189887 }
@@ -90,6 +105,10 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #191e3652 }
   .page-inner { padding-top: 26px }
   .library-bar .search { order: -1; width: 100%; margin: 0 }
   .bar-row { grid-template-columns: 1fr; gap: 4px; margin: 20px 0 }
+  .comparison { padding: 17px }
+  .pair-results { padding: 14px; gap: 14px 6px }
+  .pair-results div { flex-basis: 114px }
+  .scope button { padding: 7px; font-size: 11.5px }
   .summaries { padding: 16px 12px; gap: 10px }
   .summaries strong { font-size: 20px }
   .run-item { padding: 12px; font-size: 12px }

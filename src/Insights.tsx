@@ -2,7 +2,8 @@ import { useRef, useState } from 'react'
 import { Download, FileUp, Play, ChartColumn, ChevronDown, RotateCcw } from 'lucide-react'
 import { tickets } from './data.ts'
 import { benchmark, localStore, type Report, type Sample } from './benchmark.ts'
-import { parseReport, summarize } from './reports.ts'
+import { inboxStats, pairedSummary, parseReport, summarize } from './reports.ts'
+import { MemoryChecks } from './MemoryChecks.tsx'
 import type { Actions } from './main.tsx'
 
 let lastRun: { report: Report; imported: boolean } | undefined
@@ -13,9 +14,13 @@ function time(ms: number) {
 
 function Results({ report, imported }: { report: Report; imported: boolean }) {
   const all = summarize(report.samples)
-  const first = summarize(report.samples.filter(s => s.phase === 'first'))
-  const repeat = summarize(report.samples.filter(s => s.phase === 'repeat'))
-  const [selected, setSelected] = useState<Sample | null>(null)
+  const repeats = report.samples.filter(sample => sample.phase === 'repeat')
+  const [scope, setScope] = useState<'repeat' | 'all' | 'phase'>(report.samples[0].baseline ? repeats.length ? 'repeat' : 'all' : 'phase')
+  const paired = pairedSummary(scope === 'repeat' ? repeats : report.samples)
+  const phase = scope === 'phase'
+  const left = phase ? summarize(report.samples.filter(s => s.phase === 'first')) : paired.baseline
+  const right = phase ? summarize(repeats) : paired.shared
+  const difference = left.avgTokens ? 100 * (right.avgTokens - left.avgTokens) / left.avgTokens : undefined
 
   function download() {
     const link = document.createElement('a')
@@ -31,23 +36,46 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
     </span><button className="text-button" onClick={download}><Download size={15}/>Export JSON</button></div>
     <div className="summaries">
       <div><small>Expected answers</small><strong>{all.correct} / {all.count}</strong></div>
-      <div><small>Verified reuses</small><strong>{all.reused} / {repeat.count}</strong></div>
+      <div><small>Verified reuses</small><strong>{all.reused} / {repeats.length}</strong></div>
       <div><small>Cross-agent reuses</small><strong>{all.crossAgent}</strong></div>
     </div>
     <section className="comparison">
-      <div className="row between"><h2>Average per ticket</h2><div className="row legend"><span>First ({first.count})</span><span>Repeat ({repeat.count})</span></div></div>
+      <div className="row between compare-heading"><h2>{phase ? 'First vs. repeat' : 'Same tickets, two workflows'}</h2>
+        {paired.count > 0 && <div className="row scope" aria-label="Comparison">
+          <button aria-pressed={scope === 'repeat'} disabled={!repeats.length} onClick={() => setScope('repeat')}>Repeats ({repeats.length})</button>
+          <button aria-pressed={scope === 'all'} onClick={() => setScope('all')}>All ({all.count})</button>
+          <button aria-pressed={phase} onClick={() => setScope('phase')}>By phase</button>
+        </div>}
+      </div>
+      {!phase && <div className="pair-results">
+        <div><small>Context per ticket</small><b>{difference === undefined ? 'No baseline tokens' :
+          difference === 0 ? 'No change' : Math.abs(difference).toFixed(1) + '% ' + (difference < 0 ? 'less' : 'more')}</b></div>
+        <div><small>Expected answers</small><b>{left.correct}/{paired.count} → {right.correct}/{paired.count}</b></div>
+        <div><small>Simulated reviews skipped</small><b>{paired.reviewsAvoided}</b></div>
+      </div>}
+      <div className="row between compare-legend"><b>Average per ticket</b>
+        <div className="row legend"><span>{phase ? 'First (' + (all.count - repeats.length) + ')' : 'Guide only'}</span>
+          <span>{phase ? 'Repeat (' + repeats.length + ')' : 'Shared memory'}</span></div>
+      </div>
       {([
         ['Context tokens', 'avgTokens'], ['Workflow steps', 'avgSteps'], ['Processing time', 'avgMs'],
       ] as const).map(([label, field]) => <div className="bar-row" key={label}>
         <b>{label}</b>
-        <div>{[first, repeat].map((group, index) => <div className="row" key={index}>
-          <div className="bar-track"><div style={{ width: 100 * group[field] / (Math.max(first[field], repeat[field]) || 1) + '%' }}/></div>
-          <span>{field === 'avgMs' ? time(group[field]) : group[field].toFixed(1)}</span>
+        <div>{[left, right].map((group, index) => <div className="row" key={index}>
+          <div className="bar-track"><div style={{ width: 100 * group[field] / (Math.max(left[field], right[field]) || 1) + '%' }}/></div>
+          <span>{field === 'avgMs' ? time(group[field]) : group[field].toFixed(field === 'avgTokens' ? 2 : 1)}</span>
         </div>)}</div>
       </div>)}
-      <p className="fine">Tokens measure the prepared support context using o200k_base. No model is billed. Timing includes retrieval and any save, with simulated approval. Short browser timings can round to zero.</p>
+      <p className="fine">{phase ? 'Both phases use shared memory. ' : 'Both workflows use the same tickets and guide. Only the shared workflow retrieves and saves verified fixes. '}
+        Tokens count prepared context using o200k_base. Timing excludes token counting, scoring and reviewer wait. Browser times can round to zero.
+        Expected answers require the correct issue and its key instructions. No model is called.</p>
     </section>
-    <div className="run-list">
+  </>
+}
+
+function Traces({ report }: { report: Report }) {
+  const [selected, setSelected] = useState<Sample | null>(null)
+  return <div className="run-list">
       <h2>Ticket traces</h2>
       {report.samples.map(sample => <div key={sample.ticketId}>
         <button className="run-item row" aria-expanded={sample === selected} onClick={() => setSelected(sample === selected ? null : sample)}>
@@ -58,16 +86,21 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
           </span><ChevronDown size={15}/>
         </button>
         {sample === selected && <div className="sample">
-          <b>{sample.sourceAgent ? sample.sourceAgent + ' → ' : ''}{sample.agent} · {sample.correct ? 'Expected answer' : 'Unexpected answer'}</b>
+          {sample.baseline && <div className="trace-baseline">
+            <b>Guide only · {sample.baseline.correct ? 'Expected answer' : 'Unexpected answer'}</b>
+            <p>{sample.baseline.steps.join(' → ')}</p>
+            <small>{sample.baseline.tokens} tokens · {sample.baseline.steps.length} steps · {time(sample.baseline.elapsedMs)}</small>
+          </div>}
+          <b>Shared memory · {sample.sourceAgent ? sample.sourceAgent + ' → ' : ''}{sample.agent} · {sample.correct ? 'Expected answer' : 'Unexpected answer'}</b>
           <p>{sample.steps.join(' → ')}</p>
           <small>{sample.tokens} tokens · {sample.steps.length} steps · {time(sample.elapsedMs)}</small>
         </div>}
       </div>)}
     </div>
-  </>
 }
 
 export function Insights({ state }: Actions) {
+  const stats = inboxStats(state)
   const [run, setRun] = useState(lastRun)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -102,7 +135,7 @@ export function Insights({ state }: Actions) {
   return <main className="page"><div className="page-inner analytics">
     <div className="page-intro">
       <h1>Insights</h1>
-      <p>Compare first and repeat resolutions on the same 12 issue families.</p>
+      <p>Compare context size, processing time and answer quality with and without shared memory.</p>
     </div>
     <div className="row run-actions">
       <button className="primary" disabled={busy} onClick={simulate}>
@@ -118,8 +151,20 @@ export function Insights({ state }: Actions) {
     {run ? <Results key={JSON.stringify(run.report).slice(0, 200)} {...run}/> :
       <section className="empty-run">
         <ChartColumn size={32}/><h2>Replay 36 synthetic tickets</h2>
-        <p>Start with empty memory. Two agents work through 12 new issues and 24 repeats. A fix counts as reused only if the search returns the original approved record.</p>
+        <p>Compare guide-only answers with a shared memory that starts empty. Two agents handle 12 new issues and 24 repeats. Each reuse must match the approved source record.</p>
         <small>Your {Object.keys(state.resolved).length} reviewed inbox tickets stay unchanged.</small>
       </section>}
+    <MemoryChecks/>
+    <details className="inbox-stats">
+      <summary className="row"><h2>Inbox reviews</h2><small>{stats.reviewed} reviewed locally</small><ChevronDown size={16}/></summary>
+      <p className="fine">These counts come from the demo account’s actual approvals in this browser. They exclude sample history and benchmark runs.</p>
+      {stats.reviewed ? <div className="pair-results">
+        <div><small>Used unchanged</small><b>{stats.unchanged} / {stats.offered} suggested</b></div>
+        <div><small>Edited before approval</small><b>{stats.edited}</b></div>
+        <div><small>Cross-agent reuses</small><b>{stats.crossAgent}</b></div>
+        <div><small>Cross-language reuses</small><b>{stats.crossLanguage}</b></div>
+      </div> : <p className="fine">Approve a suggested fix in the <a href="#inbox">inbox</a> to see whether it was used unchanged, edited or translated.</p>}
+    </details>
+    {run && <Traces report={run.report}/>}
   </div></main>
 }

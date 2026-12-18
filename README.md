@@ -22,7 +22,21 @@ Open [the workspace](http://127.0.0.1:5173/). The default app runs in the browse
 3. Follow **Similar ticket #1035**. Iris uses the revised text. Select the source link to inspect the original review.
 4. In **Memory**, retire the Slack fix. Reopen #1035 while it is still unresolved. The retired reply is blocked until a reviewer supplies a replacement. Resolved tickets keep their history.
 
-The question mark in the header opens the demo guide and reset control. Reset restores nine reviewed tickets and seven active fixes. Use fictional details for new tickets. Ambiguous or unknown issues require a manual reply and cannot teach a new rule.
+Click the **AR** avatar to open the fictional **Alex Rivers** account menu. [Profile](http://127.0.0.1:5173/#profile) shows your reviews, active shared solutions and escalations, excluding preloaded sample reviews. Edit the demo name and bio or open **Settings**. Changes stay in this browser without creating an account.
+
+Settings control the **7, 30 or 90 day** lifetime and default sharing for new approvals. Each review can override sharing. Existing expiry dates stay unchanged. Open the demo guide or reset control from the question mark or account menu. Reset restores nine reviewed tickets and seven active fixes.
+
+### Review memory over time
+
+In **Memory**, inspect a fix's source and revision. Report an incorrect fix with a reason to block reuse. Approve a corrected revision to restore reuse. Expired fixes require renewal. Retiring a fix stops reuse and preserves its history.
+
+Sharing a different reply for an approved issue pauses both versions. Compare them in Memory and choose which to keep. If neither is correct, withdraw both with a reason and supply a correction. Resolved tickets retain their original replies and source revisions.
+
+### Try another language
+
+The interface is in English. Ticket routing and approved replies support **English, Chinese and Spanish** for the bundled issue families. Choose **New ticket** (+), select the **Chinese** or **Spanish** export preset, and create the ticket to try localized reuse.
+
+Bundled fixes include reviewed translations. After a custom revision, approve each missing translation in Memory before reuse in that language. Unknown or ambiguous requests require human review and cannot teach new routing rules. Language support uses deterministic fixtures.
 
 ## Run an isolated handoff
 
@@ -62,18 +76,39 @@ npm run evaluate -- --pair
 npm run evaluate
 ```
 
-Each run starts with an empty set of approvals. The full replay reads the oldest tickets first, approves one synthetic solution per issue family and processes 24 repeats. JSON reports go into the ignored `reports/` directory. Import one through **Insights** to inspect each trace. Imported measurements are self-reported.
+Each run starts with an empty set of approvals. The full replay reads the oldest tickets first, approves one synthetic solution per issue family and processes 24 repeats. Every ticket also gets an independent guide-only control using the same ticket, playbook and token counter, without a memory search or save. The control prepares the full guide response and simulates fixture approval. The shared arm can skip that simulated review only after verifying the exact approved record.
+
+**Insights** compares the paired arms, including a repeats-only view. First-versus-repeat figures describe different ticket groups and do not measure paired improvement. Traces show actions, timing and correctness. Evaluator reports go into the ignored `reports/` directory and can be imported into Insights. Imported measurements are self-reported. Legacy reports without controls remain viewable without paired comparisons.
+
+Insights also runs independent local **memory checks** through `memoryChecks` in [src/checks.ts](src/checks.ts). They cover incorrect fixes, expiry and renewal, conflicts, multilingual reuse, translation approval and uncertain routing. Each shows its expected and actual outcome. These isolated checks do not count as benchmark tickets or change your inbox.
+
+Expand **Inbox reviews** to see which suggested fixes the demo reviewer accepted unchanged or edited. Cross-agent and cross-language counts include unchanged approvals only. These local counts exclude the preloaded history and stay out of exported reports.
 
 | Metric | Interpretation |
 | --- | --- |
-| Expected answers | Issue and response match the fixture labels. This measures consistency on a small synthetic dataset. |
+| Expected answers | Scoring checks the issue ID and a fixed set of English action phrases independent of the current guide. This measures fixture consistency and cannot establish model quality. |
 | Verified reuses | The search returned the exact approval from the same run. A guide fallback can be correct without earning a reuse. |
 | Cross-agent reuses | The author of the retrieved fix and the responding agent differ. |
 | Context tokens | Exact `o200k_base` token count of the ticket and the evidence prepared for a reply. No model inference or billing is measured. |
 | Processing time | Elapsed workflow time including retrieval and any save. Reviewer actions are simulated in the benchmark. Scoring and token counting are excluded. |
 | Workflow steps | Number of executed actions recorded in a ticket trace. |
+| Simulated reviews avoided | Correct shared replies with a verified approval that skip fixture review. This does not measure human time saved. |
 
 Browser timings depend on clock resolution. Keep local simulations and live results separate. The inbox uses the local Orbit playbook and does not read or update the evaluation store.
+
+### Repeat local measurements
+
+```sh
+npm run measure
+```
+
+This local runner uses `o200k_base`, one warmup and 15 measured replays with fresh stores. It fails if any non-clock result changes between rounds. Coverage remains **36 unique synthetic tickets**, including 24 repeats. Replays add no independent cases. No credentials, Meko service or model are used.
+
+The terminal reports **all**, **first** and **repeats** groups for all 36 tickets, the 12 first encounters and the 24 repeats. Each compares baseline and shared tokens, steps, correctness, verified and cross-agent hits, simulated reviews avoided and timing. Median and p90 use linear interpolation over 15 per-round mean times.
+
+Results are saved in an ignored `reports/local-measurement-<UUID>.json` file, separate from importable evaluator traces. The JSON includes run metadata, `uniqueTickets`, `measuredRounds` and `all`/`first`/`repeats` groups. Each contains `baseline` and `shared` metrics, reuse counts, `simulatedReviewsAvoided` and total `tokenDelta` for baseline minus shared tokens.
+
+Repetition reduces clock noise. Timing includes retrieval and saves but excludes counting and scoring. Fixture review has no invented human delay. Searching and verification can make shared memory slower locally. Real Meko searches can add service latency. These results do not establish production speed, model quality, monetary savings or human review time saved.
 
 ## Development
 
@@ -89,6 +124,8 @@ Tests use in-memory stores and mocked transports. The production build in `dist/
 - [Review and retirement rules](src/workspace.ts)
 - [Interactive handoff](src/handoff.ts)
 - [Benchmark and scoring](src/benchmark.ts)
+- [Local paired measurement runner](tools/measure.ts)
+- [Independent memory checks](src/checks.ts)
 - [Meko transport](tools/meko.ts)
 
 ## License

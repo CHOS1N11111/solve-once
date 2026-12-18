@@ -1,5 +1,6 @@
 import type { ContextStore } from '../tools/meko.ts'
-import { articles, expected, type Ticket } from './data.ts'
+import { expected, type Ticket } from './data.ts'
+import { findIssues } from './languages.ts'
 import { match } from './workspace.ts'
 
 export type Sample = {
@@ -13,11 +14,34 @@ export type Sample = {
   elapsedMs: number
   tokens: number
   steps: string[]
+  baseline?: { tokens: number; elapsedMs: number; steps: string[]; correct: boolean }
 }
 
 export type Report = { mode: 'local' | 'meko'; samples: Sample[] }
 
 type Receipt = { text: string; fix: string; sourceId: string; sourceAgent: Ticket['agent'] }
+
+// These scoring anchors are independent of the current guide. They never enter the context.
+const evidence: Record<string, string[]> = {
+  'export-large-project': ['smaller date ranges', 'task date filter', 'single header row'],
+  'slack-channel-access': ['invite the orbit app', 'reconnect that channel', 'test notification'],
+  'invite-existing-account': ['workspace invitation', 'existing account address', 'sign in'],
+  'billing-pending-hold': ['pending', 'settled', 'report both transaction ids'],
+  'timezone-due-dates': ['local timezone', 'refresh the task', 'explicit due time'],
+  'domain-verification': ['txt host and value', 'dns provider', 'verify again'],
+  'search-archived-tasks': ['include archived', 'search filters', 'relevant workspace'],
+  'upload-file-limit': ['compress or split', 'under 100 mb', 'share a link'],
+  'guest-project-access': ['share menu', 'add the guest directly', 'viewer or commenter'],
+  'restore-deleted-task': ['trash', 'restore within 30 days', 'original project'],
+  'two-factor-recovery': ['unused saved code', 'replace the authenticator', 'new recovery codes'],
+  'calendar-feed-refresh': ['refresh the subscription', 'calendar feed url', 'refresh interval'],
+}
+
+function matchesFixture(ticket: Ticket, issue: string | undefined, response: string) {
+  if (!issue || issue !== expected[ticket.id]) return false
+  const answer = response.toLowerCase()
+  return evidence[issue]?.every(phrase => answer.includes(phrase)) ?? false
+}
 
 export async function benchmark(
   store: ContextStore,
@@ -52,9 +76,12 @@ export async function benchmark(
       response = article.fix
       context += `\nGuide: ${article.title}\nEvidence: ${article.excerpt}\nProposed fix: ${response}`
       steps.push('Prepare guide response')
+      // Fixture approval is a local simulation, with no invented reviewer delay.
+      const reviewed = { fix: response, title: article.title, issue: article.id }
+      steps.push('Simulate fixture approval')
       if (!receipt) {
         const approved = {
-          fix: response,
+          fix: reviewed.fix,
           sourceId: ticket.id,
           sourceAgent: ticket.agent,
           text: JSON.stringify({
@@ -62,7 +89,6 @@ export async function benchmark(
             sourceId: ticket.id, sourceAgent: ticket.agent,
           }),
         }
-        steps.push('Simulate fixture approval')
         await store.save(ticket.agent, approved.text)
         steps.push('Save approved fix')
         receipts.set(article.id, approved)
@@ -74,9 +100,26 @@ export async function benchmark(
     const elapsedMs = performance.now() - start
     const tokens = count(context)
     // Evaluation labels never select a guide, authorize a memory, or compose an answer.
-    const correct = Boolean(
-      article && article.id === expected[ticket.id] && response === article.fix,
-    )
+    const correct = matchesFixture(ticket, article?.id, response)
+    // Independently resolve the same ticket against the same guide, without memory or I/O.
+    const baselineStart = performance.now()
+    const baselineArticle = match(ticket)
+    const baselineSteps = ['Identify issue']
+    let baselineContext = query
+    let baselineResponse = ''
+    if (baselineArticle) {
+      baselineResponse = baselineArticle.fix
+      baselineContext += `\nGuide: ${baselineArticle.title}\nEvidence: ${baselineArticle.excerpt}\nProposed fix: ${baselineResponse}`
+      baselineSteps.push('Prepare guide response')
+      const reviewed = { fix: baselineResponse, title: baselineArticle.title, issue: baselineArticle.id }
+      baselineResponse = reviewed.fix
+      baselineSteps.push('Simulate fixture approval')
+    } else {
+      baselineSteps.push('Flag for human review')
+    }
+    const baselineElapsedMs = performance.now() - baselineStart
+    const baselineTokens = count(baselineContext)
+    const baselineCorrect = matchesFixture(ticket, baselineArticle?.id, baselineResponse)
     samples.push({
       ticketId: ticket.id,
       agent: ticket.agent,
@@ -84,6 +127,7 @@ export async function benchmark(
       phase,
       ...(verified && receipt ? { sourceId: receipt.sourceId, sourceAgent: receipt.sourceAgent } : {}),
       correct, elapsedMs, tokens, steps,
+      baseline: { tokens: baselineTokens, elapsedMs: baselineElapsedMs, steps: baselineSteps, correct: baselineCorrect },
     })
   }
   return samples
@@ -97,9 +141,7 @@ export function localStore(): ContextStore {
   return {
     async search(_agent, query) {
       ensureOpen()
-      const normalized = ` ${query.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `
-      const issues = new Set(articles.filter(article => article.terms.every(group =>
-        group.some(term => normalized.includes(` ${term} `)))).map(article => article.id))
+      const issues = new Set(findIssues(query).map(article => article.id))
       return {
         memory: memory.filter(text => {
           try { return issues.has(JSON.parse(text).issue) } catch { return false }

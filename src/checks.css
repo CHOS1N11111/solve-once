@@ -1,0 +1,94 @@
+.memory-checks {
+  background: #fff;
+  border: 1px solid var(--line, #e5e7ed);
+  border-radius: 14px;
+  box-shadow: 0 2px 5px #3e417504;
+  margin-top: 24px;
+  padding: 24px;
+  min-width: 0;
+}
+.memory-checks-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+.memory-checks-heading > div { min-width: 0; }
+.memory-checks-heading h2 { margin: 0; font-size: 16px; }
+.memory-checks-heading p, .memory-checks-empty {
+  margin: 8px 0 0;
+  color: var(--muted, #697186);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.memory-checks-run { flex-shrink: 0; }
+.memory-checks-total {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 12px 14px;
+  margin: 20px 0 14px;
+  border-radius: 8px;
+  color: var(--green, #08785a);
+  background: #edf8f3;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.memory-checks-total strong { font-size: 14px; }
+.memory-checks-total-failed, .memory-checks-error { color: #a93232; background: #fff1f0; }
+.memory-checks-error { padding: 12px; border-radius: 8px; font-size: 13px; }
+.memory-checks-empty { margin-top: 18px; }
+.memory-checks-groups { display: grid; gap: 10px; }
+.memory-checks-group { border: 1px solid var(--line, #e5e7ed); border-radius: 9px; min-width: 0; }
+.memory-checks-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.memory-checks-group > summary::-webkit-details-marker { display: none; }
+.memory-checks-group > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+  margin: -3px 2px 0 0;
+}
+.memory-checks-group[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
+.memory-checks-group > summary:hover { background: #f8f9fb; }
+.memory-checks-group > summary:focus-visible, .memory-checks-run:focus-visible {
+  outline: 2px solid var(--purple, #6754c6);
+  outline-offset: 3px;
+}
+.memory-checks-group-name { font-weight: 600; }
+.memory-checks-group-count { margin-left: auto; font-size: 12px; color: var(--green, #08785a); }
+.memory-checks-group-failed { border-color: #e7aaaa; }
+.memory-checks-group-failed .memory-checks-group-count { color: #a93232; }
+.memory-checks-list { list-style: none; padding: 0 14px; margin: 0; }
+.memory-checks-item { border-top: 1px solid var(--line, #e5e7ed); padding: 15px 0; min-width: 0; }
+.memory-checks-item-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.memory-checks-item-heading h3 { margin: 0; font-size: 12.5px; line-height: 1.5; font-weight: 600; }
+.memory-checks-result { color: var(--green, #08785a); font-size: 11px; font-weight: 600; flex-shrink: 0; }
+.memory-checks-item-failed { background: #fff7f6; padding: 15px 10px; border-left: 3px solid #b94b4b; }
+.memory-checks-item-failed .memory-checks-result { color: #a93232; }
+.memory-checks-evidence { display: grid; gap: 7px; margin: 10px 0 0; font-size: 12px; line-height: 1.6; }
+.memory-checks-evidence > div { display: grid; grid-template-columns: 65px minmax(0, 1fr); gap: 10px; }
+.memory-checks-evidence dt { font-weight: 600; color: var(--muted, #697186); }
+.memory-checks-evidence dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.memory-checks-heading, .memory-checks-item-heading, .memory-checks-total { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .memory-checks { padding: 18px; }
+  .memory-checks-heading { flex-direction: column; gap: 14px; }
+  .memory-checks-group > summary { padding: 12px; gap: 8px; }
+  .memory-checks-list { padding: 0 12px; }
+  .memory-checks-evidence > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .memory-checks-item-heading { flex-wrap: wrap; gap: 5px 12px; }
+}
