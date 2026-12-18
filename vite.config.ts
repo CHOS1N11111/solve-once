@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { fixtureTokens } from './tools/fixtureTokens.ts'
 
 export default defineConfig({
+  server: { fs: { deny: ['.env', '.env.*', '**/.git/**', '**/*.{crt,pem}', '**/.approvals/**', '**/reports/**'] } },
   build: { license: { fileName: 'third-party-licenses.md' } },
   plugins: [{
     name: 'fixture-tokens',

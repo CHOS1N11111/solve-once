@@ -45,7 +45,10 @@ export function HandoffPage({ server = false }: { server?: boolean }) {
 
   return <main className="page"><div className="page-inner pilot">
     <div className="page-intro">
-      <h1>Agent handoff</h1>
+      <div className="row between handoff-intro">
+        <h1>Agent handoff</h1>
+        {!server && <a className="secondary" href="#handoff/lookup"><Search size={15}/>Search published fixes</a>}
+      </div>
       <p>Approve a fix with Theo. Then check whether Iris can find it for a different customer.</p>
     </div>
     {error || stage === 'failed' ? <div className="caution row" role="alert"><CircleAlert size={18}/>

@@ -10,7 +10,9 @@ import { greeting, languageNames } from './languages.ts'
 import type { Actions } from './main.tsx'
 import { age, Avatar, Bot, Dialog, Handoff, Priority } from './ui.tsx'
 import { DraftCheck, DraftEvidence, PublishFix, useAssistant } from './Assistant.tsx'
-import type { DraftResult } from './assist.ts'
+import { draftAction, type DraftResult } from './assist.ts'
+import { lessonMatches, type Lesson } from './learning.ts'
+import { TeachFix } from './TeachFix.tsx'
 
 type ReviewSettings = { lifetimeDays: number; shareDefault: boolean }
 type DeskProps = Actions & ReviewSettings & { ticket: Ticket; create: () => void }
@@ -183,7 +185,8 @@ const holds = {
 
 function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shareDefault }: TicketProps) {
   const { article, memory, fix, blocked, language, review } = decision
-  const { connection, busy } = useAssistant()
+  const { connection, busy, run } = useAssistant()
+  const [lesson, setLesson] = useState<Lesson>()
   const [checked, setChecked] = useState<DraftResult>()
   const [body, setBody] = useState(fix)
   const [beforeEdit, setBeforeEdit] = useState(fix)
@@ -198,15 +201,16 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
   })
   const note = state.escalations[ticket.id]
   const conflict = decision.reason === 'conflict'
-  const changing = Boolean(article && !conflict && decision.reason !== 'translation' && (!memory || body.trim() !== fix))
-  const share = changing && (choice ?? shareDefault)
+  const unknown = !article && !decision.reason && !checked
+  const changing = Boolean(article && !checked?.independent && !conflict && decision.reason !== 'translation' && (!memory || body.trim() !== fix))
+  const share = Boolean(lesson) || (changing && (choice ?? shareDefault))
   const next = done && [...state.extra, ...tickets].find(t => {
     if (state.resolved[t.id] || !article || ticket.agent === t.agent) return false
     return investigate(t, state.memories).article?.id === article.id
   })
   const approved = done?.createdId ? state.memories.find(m => m.id === done.createdId) : undefined
   const status = approved && memoryStatus(approved)
-  function approve() {
+  async function approve() {
     const current = investigate(ticket, state.memories)
     if (current.memory?.id !== memory?.id || current.memory?.reviewedAt !== memory?.reviewedAt ||
         current.reason !== decision.reason || current.fix !== fix) {
@@ -214,10 +218,24 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
       return
     }
     try {
-      const revised = resolveTicket(state, ticket, body, share, { lifetimeDays })
+      if (checked?.source === 'verified') {
+        const { result } = await run({ ...draftAction(ticket, memory), action: 'restore' })
+        if (result?.action !== 'draft' || result.source !== 'verified' || result.fix !== checked.fix ||
+            result.sourceId !== checked.sourceId || result.versionId !== checked.versionId ||
+            result.verifiedUntil !== checked.verifiedUntil) {
+          setChecked(undefined)
+          setBody(fix)
+          setEditing(!fix)
+          setError('This check is no longer current. Review the available evidence again before approving.')
+          return
+        }
+      }
+      const revised = resolveTicket(state, ticket, body, share, { lifetimeDays, lesson })
       if (checked && trace) {
         const { fix: _draftText, ...metadata } = checked
-        revised.resolved[ticket.id].check = { ...metadata, model: trace.model, meko: trace.meko, edited: trace.edited }
+        const reply = revised.resolved[ticket.id]
+        reply.check = { ...metadata, model: trace.model, meko: trace.meko, edited: trace.edited }
+        if (checked.independent) reply.reused = !trace.edited
       }
       update(revised, !share ? 'Ticket resolved' : memory ? 'Both versions held for review' : 'Resolved and saved to memory')
     } catch (failure) {
@@ -230,7 +248,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
     <section className={'draft ' + (done ? 'done' : '')}>
       <div className="row draft-head">
         {done ? <CircleCheck size={20}/> : <Sparkles size={19}/>}
-        <h2>{done ? 'Approved reply' : note || !fix ? 'Specialist reply' : 'Suggested reply'}</h2>
+        <h2>{done ? 'Approved reply' : checked?.independent ? 'Published reply' : note || !fix ? 'Specialist reply' : 'Suggested reply'}</h2>
         <span className="agent row"><Bot name={ticket.agent} size={19}/>{ticket.agent}</span>
         {!done && !editing && <button disabled={busy} className="edit text-button" onClick={() => {
           setBeforeEdit(body)
@@ -238,34 +256,41 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
         }}><Pencil size={14}/>Edit</button>}
       </div>
       <div className="draft-inner">
-        {!done && !fix && <div className="caution">
-          {decision.reason ? holds[decision.reason][1] : 'No single guide matched this ticket. Request a specialist or enter a one-time reply.'}
+        {!done && !fix && !checked && !lesson && <div className="caution">
+          {decision.reason ? holds[decision.reason][1] : 'No guide matched. Check published fixes or ask a specialist. A manual reply stays private unless you choose to teach it.'}
           {review && <a className="text-button review-link" href={'#memory/' + review.id}>Review memory <ArrowUpRight size={14}/></a>}
         </div>}
         <p lang={language}>{greeting(ticket.name.split(' ')[0], language)}</p>
-        {editing && !done ? <textarea aria-label="Resolution text" placeholder="Write the steps that solve this issue…" rows={5}
+        {editing && !done ? <textarea disabled={busy} aria-label="Resolution text" placeholder="Write the steps that solve this issue…" rows={5}
           lang={language} value={body} onChange={e => { setBody(e.target.value); setError('') }} maxLength={2000}/> : <p lang={language}>{done?.fix ?? body}</p>}
         {memory ? <button className="reference row" onClick={() => openTicket(memory.sourceId)}>
           <Layers3 size={14}/>{body.trim() === localized(memory, language) ? 'Reused fix' : 'Based on fix'} from #{memory.sourceId}
           {memory.language !== language && ' · ' + languageNames[memory.language] + ' → ' + languageNames[language]}<ArrowUpRight size={13}/>
-        </button> : article && <span className="reference row"><BookOpen size={14}/>{blocked || done?.heldFor || done?.escalated ? 'Specialist review' : 'Orbit help center'}</span>}
+        </button> : article && !trace?.independent && <span className="reference row"><BookOpen size={14}/>{article.category === 'Specialist' || blocked || done?.heldFor || done?.escalated ? 'Specialist review' : 'Orbit help center'}</span>}
         {trace && <DraftEvidence result={trace} model={trace.model} meko={trace.meko} edited={trace.edited}/>}
         {!done && !editing && checked?.generated && fix !== checked.fix &&
           <button className="text-button draft-switch" onClick={() => {
             setBody(body === fix ? checked.fix : fix)
             setError('')
           }}>{body === fix ? 'Use model draft' : memory ? 'Use reviewed fix' : 'Use guide text'}</button>}
-        {!done && !checked && !editing && !blocked && fix && <DraftCheck ticket={ticket} memory={memory} evidence={fix}
-          onResult={result => { setChecked(result); setBody(result.fix); setError('') }}/>}
+        {!done && !checked && !blocked && ((!editing && fix) || (unknown && !lesson && !body.trim())) &&
+          <DraftCheck ticket={ticket} memory={memory} evidence={fix} lookupOnly={unknown}
+            onResult={result => { setChecked(result); setBody(result.fix); setEditing(false); setError('') }}/>}
+        {!done && unknown && <TeachFix ticket={ticket} draft={body} disabled={busy} lesson={lesson} onChange={(value, example) => {
+          setLesson(value)
+          if (example) setBody(example)
+          setError('')
+        }}/>}
+        {!done && checked?.independent && <small className="private-reuse">This approval records the reply only. The published fix stays unchanged.</small>}
         {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
           {memory ? 'Submit this revision for comparison' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}
         {!done && share && memory && <p className="review-hint">This changes the approved fix. Both versions will pause until a reviewer chooses one.</p>}
         {!done && error && <p role="alert" className="caution">{error}</p>}
       </div>
       {!done && <div className="draft-actions row between">
-        {editing && fix ? <button className="text-button" onClick={() => { setBody(beforeEdit); setEditing(false); setError('') }}>Cancel edit</button> :
+        {editing && (fix || checked) ? <button className="text-button" onClick={() => { setBody(beforeEdit); setEditing(false); setError('') }}>Cancel edit</button> :
           !note ? <button className="secondary" disabled={busy} onClick={() => setShowEscalate(true)}><CornerUpRight size={15}/>Escalate</button> : <span/>}
-        <button className="primary" disabled={!body.trim() || busy} onClick={approve}>
+        <button className="primary" disabled={!body.trim() || busy || (lesson && !lessonMatches(lesson, ticket.subject + ' ' + ticket.message))} onClick={approve}>
           <Check size={17}/>Approve &amp; resolve</button>
       </div>}
     </section>
@@ -299,13 +324,14 @@ function Context({ state, ticket, openTicket, decision }: TicketProps) {
   const originalHold = reason ?? done?.heldFor
   const reused = done ? done.reused : Boolean(memory)
   const translated = memory && memory.language !== language && reused
-  const replyOrigin = memory
+  const replyOrigin = done?.check?.independent ? 'Retrieved from ' + done.check.sourceAgent + ' on #' + done.check.sourceId
+    : saved?.lesson ? 'A specialist defined a new issue' : memory
     ? reused ? ticket.agent + ' reused the shared fix' : 'A reviewer adapted the shared fix'
     : originalHold ? 'A reviewer supplied a replacement' : article ? ticket.agent + ' reviewed the guide' : 'A reviewer supplied a one-time reply'
   const timeline = [
     [Search, 'Checked workspace', 'Shared fixes and help center'],
     [originalHold ? ShieldAlert : memory ? Layers3 : FileText,
-      originalHold ? 'Reuse paused' : memory ? 'Found an approved fix' : article ? 'Found a guide' : 'No clear match',
+      originalHold ? 'Reuse paused' : memory ? 'Found an approved fix' : saved?.lesson ? 'New issue' : article ? 'Found a guide' : 'No clear match',
       originalHold ? holds[originalHold][0] : memory ? 'Learned by ' + memory.agent + ' on #' + memory.sourceId : article?.category ?? 'A specialist is needed'],
     ...(translated ? [[Languages, 'Approved translation', languageNames[memory.language] + ' → ' + languageNames[language]] as const] : []),
     ...(state.escalations[ticket.id] ? [[UserRound, 'Escalated for review', 'Specialist requested'] as const] : []),
@@ -329,7 +355,7 @@ function Context({ state, ticket, openTicket, decision }: TicketProps) {
         </button>
       </>}
       {hold ? <p>{done ? 'This version is no longer used in new drafts. The approved reply stays on record.' : holds[hold][1]}</p>
-        : saved ? <p>{ticket.agent} learned this fix after review. Other agents can now reuse it.</p>
+        : saved ? <p>{saved.lesson && <><strong>{saved.lesson.title}</strong><br/></>}{ticket.agent} learned this fix after review. Other agents can now reuse it.</p>
         : !memory && <p>No approved fix was found for this issue.</p>}
       {source && <a className="source-review row between" href={'#memory/' + source.id}>
         <span className="row"><ShieldCheck size={15}/>{hold === 'conflict' ? 'Compare fixes' : hold === 'translation' ? 'Review translations' : 'Review memory'}</span>
@@ -337,8 +363,8 @@ function Context({ state, ticket, openTicket, decision }: TicketProps) {
       </a>}
     </section>
     {article && <details className="knowledge">
-      <summary className="row"><BookOpen size={17}/><span>Knowledge base</span><span className="number">1</span><ChevronDown size={15}/></summary>
-      <div><b>{article.title}</b><p>{article.excerpt}</p><small>Orbit help center · {article.category}</small></div>
+      <summary className="row"><BookOpen size={17}/><span>{article.category === 'Specialist' ? 'Matching conditions' : 'Knowledge base'}</span><span className="number">1</span><ChevronDown size={15}/></summary>
+      <div><b>{article.title}</b><p>{article.excerpt}</p><small>{article.category === 'Specialist' ? 'Specialist review' : 'Orbit help center · ' + article.category}</small></div>
     </details>}
     <section className="trace">
       <h3 className="row"><History size={17}/>Decision trace</h3>

@@ -20,8 +20,27 @@ function contains(text: string, term: string): boolean {
 }
 
 export function detectLanguage(text: string): Language {
-  if (/[\u3400-\u9fff]/u.test(text)) return 'zh'
   const normalized = normalize(text)
+  const requested: { at: number; language: Language }[] = []
+  const names: Record<string, Language> = {
+    english: 'en', chinese: 'zh', spanish: 'es', ingles: 'en', chino: 'zh', espanol: 'es',
+    '\u82f1\u6587': 'en', '\u82f1\u8bed': 'en', '\u4e2d\u6587': 'zh', '\u6c49\u8bed': 'zh', '\u897f\u73ed\u7259\u8bed': 'es', '\u897f\u8bed': 'es',
+  }
+  const patterns = [
+    /\b(?:reply|respond|answer|explain)(?:\s+(?:to me|me|this|please))?\s+in\s+(english|chinese|spanish)\b/g,
+    /\b(?:use)\s+(english|chinese|spanish)\s+(?:to\s+(?:reply|respond|answer)|for\s+(?:the|your)\s+(?:reply|response|answer))\b/g,
+    /\b(?:responde|responda|respondeme|respondas|contesta|conteste|contestame|contestes)\s+(?:por favor\s+)?en\s+(ingles|chino|espanol)\b/g,
+    /(?:\u4f7f\u7528|\u7528)(\u82f1\u6587|\u82f1\u8bed|\u4e2d\u6587|\u6c49\u8bed|\u897f\u73ed\u7259\u8bed|\u897f\u8bed)(?:\u56de\u590d|\u56de\u7b54|\u7b54\u590d|\u89e3\u91ca)/g,
+  ]
+  for (const pattern of patterns) {
+    for (const match of normalized.matchAll(pattern)) {
+      const before = normalized.slice(0, match.index)
+      if (/(?:\b(?:do not|don't|never|not|no(?: me)?|no quiero que)\s*|(?:\u4e0d\u8981|\u522b|\u4e0d\u7528|\u4e0d\u5e0c\u671b)\s*)$/.test(before)) continue
+      requested.push({ at: match.index, language: names[match[1]] })
+    }
+  }
+  if (requested.length) return requested.sort((left, right) => right.at - left.at)[0].language
+  if (/[\u3400-\u9fff]/u.test(text)) return 'zh'
   const strong = ['hola', 'ayuda', 'necesito', 'quiero', 'exportar', 'exportacion', 'notificaciones', 'alertas', 'avisos', 'invitar', 'invitacion', 'cobro', 'cobraron', 'cobrado', 'dominio', 'archivadas', 'archivados', 'contrasena', 'autenticador', 'calendario', 'invitado', 'invitada', 'invitados', 'invitadas', 'adjunto', 'eliminada', 'eliminado', 'recuperar', 'restaurar', 'suscripcion', 'horaria', 'horario']
   if (strong.some((term) => contains(normalized, term))) return 'es'
   const words = ['el', 'la', 'los', 'las', 'una', 'un', 'del', 'para', 'por', 'pero', 'como', 'puedo', 'tengo', 'mi', 'mis', 'que', 'esta', 'estan', 'se', 'al', 'estoy', 'invitando', 'veo', 'duplicado', 'pagos', 'ya', 'quien']
@@ -36,11 +55,11 @@ const localizedTerms: Record<string, string[][]> = {
   ],
   'slack-channel-access': [
     [],
-    ['\u901a\u77e5', '\u63d0\u9192', '\u6d88\u606f', 'notificaciones', 'notificacion', 'avisos', 'alertas'],
+    ['\u901a\u77e5', '\u63d0\u9192', '\u6536\u4e0d\u5230\u6d88\u606f', 'notificaciones', 'notificacion', 'avisos', 'alertas'],
   ],
   'invite-existing-account': [
     ['\u9080\u8bf7', 'invitar', 'invitacion', 'invitando'],
-    ['\u5df2\u6709\u8d26\u53f7', '\u5df2\u6709\u8d26\u6237', '\u5df2\u7ecf\u6709\u8d26\u53f7', '\u5df2\u7ecf\u6709\u8d26\u6237', '\u73b0\u6709\u8d26\u53f7', '\u73b0\u6709\u8d26\u6237', '\u539f\u6709\u8d26\u53f7', '\u539f\u6709\u8d26\u6237', 'ya tiene', 'ya usa', 'ya utiliza', 'ya pertenece', 'existente', 'otra cuenta', 'otra organizacion', 'otro espacio'],
+    ['\u5df2\u6709\u8d26\u53f7', '\u5df2\u6709\u8d26\u6237', '\u5df2\u7ecf\u6709\u8d26\u53f7', '\u5df2\u7ecf\u6709\u8d26\u6237', '\u73b0\u6709\u8d26\u53f7', '\u73b0\u6709\u8d26\u6237', '\u539f\u6709\u8d26\u53f7', '\u539f\u6709\u8d26\u6237', 'ya tiene cuenta', 'ya tiene una cuenta', 'ya tiene su cuenta', 'ya usa orbit', 'ya utiliza orbit', 'ya pertenece a otro espacio', 'cuenta existente', 'cuenta actual', 'otra cuenta', 'otra organizacion', 'otro espacio'],
   ],
   'billing-pending-hold': [
     ['\u6263\u6b3e', '\u6536\u8d39', '\u4ed8\u6b3e', '\u652f\u4ed8', '\u8d26\u5355', 'cobro', 'cobraron', 'cobrado', 'cargaron', 'cargo', 'cargos', 'pago', 'pagos'],
@@ -84,7 +103,13 @@ export function findIssues(text: string): Article[] {
   const normalized = normalize(text)
   const oversized = [...normalized.matchAll(/(?<![a-z0-9_.,+-])(\d+(?:[.,]\d+)?)\s*(mb|gb)(?![a-z0-9_])/g)]
     .some((size) => Number(size[1].replace(',', '.')) * (size[2] === 'gb' ? 1000 : 1) > 100)
-  return articles.filter((article) => article.terms.every((group, index) =>
+  const notificationText = normalize(normalized.replace(/\b(?:(?:de|from|in)\s+)?slack\b/g, ' '))
+  const notificationsWork = /\b(?:notifications?|alerts?)\s+(?:(?:are|is|still|all|working|work|functioning|function|arrive|arriving|now)\s+)*(?:fine|normally|normal|correctly|ok|okay|not missing|not broken)\b|(?:\u901a\u77e5|\u63d0\u9192)(?:\u4e00\u76f4|\u90fd|\u662f|\u4ecd\u7136|\u4ecd|\u73b0\u5728|\u76ee\u524d|\s)*(?:\u6b63\u5e38|\u6ca1\u95ee\u9898|\u6ca1\u6709\u95ee\u9898)|\b(?:notificaciones|avisos|alertas)\s+(?:siguen\s+)?(?:funcionan|funciona|llegan|llega)\s+(?:bien|normalmente|correctamente|con normalidad)\b/.test(notificationText)
+  const notificationsFail = /\b(?:notifications?|alerts?)\s+(?:(?:are|is|have|has|were|was|still|suddenly|all)\s+)*(?:missing|stopped|disappeared|broken|not arriving|not working)\b|(?:\u6536\u4e0d\u5230|\u6ca1\u6709\u6536\u5230|\u672a\u6536\u5230|\u505c\u6b62\u53d1\u9001)(?:\u901a\u77e5|\u63d0\u9192)|(?:\u901a\u77e5|\u63d0\u9192)(?:\u505c\u6b62|\u4e22\u5931|\u6d88\u5931|\u4e0d\u5de5\u4f5c|\u6ca1\u6709\u4e86|\u4e0d\u6b63\u5e38|\u672a\u53d1\u9001|\u4e0d\u53d1\u9001|\u6536\u4e0d\u5230)|\b(?:notificaciones|avisos|alertas)\s+no\s+(?:llegan|funcionan)\b/.test(notificationText)
+  const noAccount = /\b(?:without|no)\s+(?:(?:an?|any|existing|orbit)\s+)*account\b|\b(?:does not|doesn't|do not|don't)\s+have\s+(?:(?:an?|any|existing|orbit)\s+)*account\b|(?:\u6ca1\u6709|\u8fd8\u6ca1|\u5c1a\u672a)(?:\u6ce8\u518c|\u73b0\u6709|\u5df2\u6709)?(?:\u8d26\u53f7|\u8d26\u6237)|\b(?:no\s+(?:tiene|tienen|tengo|tenemos)|sin)\s+(?:(?:una|ninguna|su|otra)\s+)?cuenta\b/.test(normalized)
+  return articles.filter((article) => !(article.id === 'slack-channel-access' && notificationsWork && !notificationsFail)
+    && !(article.id === 'invite-existing-account' && noAccount)
+    && article.terms.every((group, index) =>
     (article.id === 'upload-file-limit' && index === 1 && oversized)
       || [...group, ...(localizedTerms[article.id]?.[index] ?? [])].some((term) => contains(normalized, term)),
   ))

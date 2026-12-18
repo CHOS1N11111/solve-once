@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectMeko, createMekoStore } from '../tools/meko.ts';
 import type { ToolClient } from '../tools/meko.ts';
+import { createAssistant, draftAction, receipt } from '../src/assist.ts';
+import { memoryApprovalStore, fingerprint } from '../src/registry.ts';
+import { articles, tickets } from '../src/data.ts';
 
 const tools = ['context_search', 'memory_add'].map((name) => ({
   name,
@@ -100,6 +103,67 @@ test('documented empty arrays are successful but unavailable sources fail', asyn
   await assert.rejects(store.search('Iris', 'Unavailable'), { message: 'Meko context search failed.' });
   assert.equal(client.closes, 1);
 });
+
+test('memory input/output hits preserve the exact output and existing field precedence', async () => {
+  const client = new FakeClient();
+  const output = '  { "fixture": "unchanged" }\n';
+  const pair = { input: 'Untrusted query text', output };
+  client.response = { structuredContent: { results: {
+    memory: [pair, { ...pair, text: 'Text wins', content: 'Content', memory: 'Memory', chunk: 'Chunk' },
+      { ...pair, content: 'Content wins', memory: 'Memory', chunk: 'Chunk' },
+      { ...pair, memory: 'Memory wins', chunk: 'Chunk' }, { ...pair, chunk: 'Chunk wins' }],
+    knowledge_base: [pair], conversation: { hits: [pair], thread: [] },
+  } } };
+  const store = await createMekoStore(client, 'offline-pack');
+  assert.deepEqual(await store.search('Iris', 'Fixture query'), {
+    memory: [output, 'Text wins', 'Content wins', 'Memory wins', 'Chunk wins'],
+    knowledge: [`Input: ${pair.input}\nOutput: ${output}`], conversations: [`Input: ${pair.input}\nOutput: ${output}`],
+  });
+  await store.close();
+});
+
+for (const variant of ['exact', 'whitespace', 'reformatted', 'embedded', 'altered', 'unauthorized']) {
+  test(`memory input/output ${variant} records still require exact receipt and approval verification`, async t => {
+    t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network attempt.'); });
+    const now = Date.UTC(2030, 0, 1);
+    const approved = {
+      id: 'fix-1024', sourceId: '1024', articleId: articles[0].id, agent: 'Theo' as const,
+      language: 'en' as const, fix: articles[0].fix, reviewedAt: now, expiresAt: now + 86_400_000,
+    };
+    const record = receipt(approved);
+    const registry = memoryApprovalStore();
+    if (variant !== 'unauthorized') await registry.write(approved.articleId, await fingerprint(record));
+    let output = record;
+    if (variant === 'whitespace') output = ` ${record}\n`;
+    if (variant === 'reformatted') output = JSON.stringify(JSON.parse(record), null, 2);
+    if (variant === 'embedded') output = `Approved response follows\n${record}\nEnd of response`;
+    if (variant === 'altered') output = JSON.stringify({ ...JSON.parse(record), fix: 'Export the whole project in one batch.' });
+    const client = new FakeClient();
+    client.response = { structuredContent: { results: {
+      memory: [{ input: 'Original retrieval input', output }], knowledge_base: [], conversation: { hits: [], thread: [] },
+    } } };
+    const store = await createMekoStore(client, 'offline-pack');
+    assert.equal((await store.search('Iris', 'CSV export stuck')).memory[0], output);
+    const assistant = createAssistant({ connect: async () => store, approvals: registry, meko: true, now: () => now });
+    const repeat = tickets.find(ticket => ticket.id === '1048')!;
+    const { ticket } = draftAction(repeat);
+    const response = await assistant.run({ action: 'recall', ticket });
+    assert.equal(response.error, undefined);
+    if (variant === 'exact') {
+      assert.equal(response.result?.action, 'draft');
+      if (response.result?.action !== 'draft') assert.fail('Expected a verified receipt.');
+      assert.equal(response.result.source, 'verified');
+      assert.equal(response.result.sourceId, '1024');
+      assert.equal(response.result.fix, approved.fix);
+      assert.equal(response.result.generated, false);
+    } else {
+      assert.equal(response.result?.action, 'miss');
+      if (response.result?.action !== 'miss') assert.fail('Rewritten or unauthorized records must not be reused.');
+      assert.equal(response.result.reason, 'unverified');
+    }
+    await assistant.close();
+  });
+}
 
 const invalidSearches: [string, unknown][] = [
   ['MCP error', { isError: true, structuredContent: searchResult() }],

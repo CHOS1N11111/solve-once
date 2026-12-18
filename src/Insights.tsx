@@ -1,3 +1,4 @@
+import { RecoveryStudy } from './RecoveryStudy.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { Download, FileUp, Play, ChartColumn, ChevronDown, RotateCcw } from 'lucide-react'
 import { tickets } from './data.ts'
@@ -84,7 +85,7 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
       </div>)}
       <p className="fine">{phase ? 'Both phases use shared memory. ' : 'Both workflows use the same tickets and guide. Only the shared workflow retrieves and saves verified fixes. '}
         Tokens count prepared context using o200k_base. Timing excludes token counting, scoring and reviewer wait. Browser times can round to zero.
-        Expected answers require the correct issue and its key instructions. No model is called.</p>
+        Action checks look for the intended issue, required steps and key limits. They can miss valid paraphrases. No model is called.</p>
     </section>
   </>
 }
@@ -199,6 +200,7 @@ export function Insights({ state }: Actions) {
       }}/>
     </div>
     {error && <p className="caution" role="alert">{error}</p>}
+    <RecoveryStudy/>
     {run ? run.kind === 'session'
       ? <RunReplay key={run.version} report={run.report} bundled={run.bundled} clear={clearRun}/>
       : <Results key={run.version} report={run.report} imported={run.imported}/> :

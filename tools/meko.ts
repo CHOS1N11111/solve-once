@@ -155,7 +155,7 @@ function assertNoFailure(result: ObjectValue): void {
   }
 }
 
-function bucket(value: unknown): string[] {
+function bucket(value: unknown, memory = false): string[] {
   let rows: unknown;
   if (Array.isArray(value)) rows = value;
   else {
@@ -176,7 +176,7 @@ function bucket(value: unknown): string[] {
     if (nonempty(hit.content)) return hit.content;
     if (nonempty(hit.memory)) return hit.memory;
     if (nonempty(hit.chunk)) return hit.chunk;
-    if (nonempty(hit.input) && nonempty(hit.output)) return `Input: ${hit.input}\nOutput: ${hit.output}`;
+    if (nonempty(hit.input) && nonempty(hit.output)) return memory ? hit.output : `Input: ${hit.input}\nOutput: ${hit.output}`;
     throw new Error('Unsupported source result.');
   });
 }
@@ -185,7 +185,7 @@ function parseSearch(result: ObjectValue): { memory: string[]; knowledge: string
   assertNoFailure(result);
   const sources = object(result.results ?? result.data ?? result);
   assertNoFailure(sources);
-  return { memory: bucket(sources.memory), knowledge: bucket(sources.knowledge_base), conversations: bucket(sources.conversation) };
+  return { memory: bucket(sources.memory, true), knowledge: bucket(sources.knowledge_base), conversations: bucket(sources.conversation) };
 }
 
 function validateSave(result: ObjectValue): void {

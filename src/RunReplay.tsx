@@ -125,9 +125,9 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
       {report.model
         ? <div><GitBranch size={16}/><strong>{summary.crossAgent}</strong><span>cross-agent hits</span></div>
         : <div><Search size={16}/><strong>{milliseconds(summary.avgSearchMs)}</strong><span>average search</span></div>}
-      <div><CircleCheck size={16}/><strong>{summary.tickets ? Math.round(100 * summary.sharedPass / summary.tickets) + '%' : 'Unavailable'}</strong><span>shared phrase pass</span></div>
+      <div><CircleCheck size={16}/><strong>{summary.tickets ? Math.round(100 * summary.sharedPass / summary.tickets) + '%' : 'Unavailable'}</strong><span>shared checks passed</span></div>
     </div>
-    <div className="rr-method"><FileCheck2 size={17}/><p>Phrase checks passed on <b>{summary.baselinePass}/{summary.tickets}</b> control tickets and <b>{summary.sharedPass}/{summary.tickets}</b> shared tickets. These checks use fixed English action phrases and issue IDs. A valid paraphrase can fail.</p></div>
+    <div className="rr-method"><FileCheck2 size={17}/><p>Recorded checks passed on <b>{summary.baselinePass}/{summary.tickets}</b> control tickets and <b>{summary.sharedPass}/{summary.tickets}</b> shared tickets. New reports check English instructions, key limits and issue IDs. Older reports use fixed phrases. Valid paraphrases can fail.</p></div>
 
     <section ref={player} tabIndex={-1} className="rr-player" aria-labelledby={replayId + '-title'}>
       <div className="rr-player-heading"><div><span className="rr-eyebrow">TICKET BY TICKET</span><h3 id={replayId + '-title'}>Follow the handoff</h3></div>
@@ -150,7 +150,7 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
             {!hit && report.model && <small>{row.usage ? `${number(row.usage.inputTokens)} input + ${number(row.usage.outputTokens)} output = ${number(row.usage.totalTokens)} model tokens` : 'Token usage unavailable.'}</small>}</div></li>
           {row.published && <li><span className="rr-event-icon"><Database size={17}/></span><div><div className="rr-event-heading"><h4>Approve manual solution and write</h4><b>{row.writeMs === undefined ? 'Unavailable' : milliseconds(row.writeMs)}</b></div><p>Writes the fixed original guide solution. Raw model output is not saved.</p></div></li>}
         </ol>
-        <div className="rr-ticket-footer"><span className="row"><CircleCheck size={15}/>Shared phrase check <b>{row.sharedPass ? 'Pass' : 'Fail'}</b></span><span>Shared measured time <strong>{milliseconds(sharedTime(row))}</strong></span></div>
+        <div className="rr-ticket-footer"><span className="row"><CircleCheck size={15}/>Shared answer check <b>{row.sharedPass ? 'Pass' : 'Fail'}</b></span><span>Shared measured time <strong>{milliseconds(sharedTime(row))}</strong></span></div>
         {report.model && <div className="rr-control-detail"><span className="rr-control-label">CONTROL WORKFLOW</span><p>{hit ? 'This draft ran only for the control. Its time and tokens are excluded from shared totals.' : 'Both workflows share this draft. It counts as one actual call.'}</p><div><span>Generation <b>{row.draftMs === undefined ? 'Unavailable' : milliseconds(row.draftMs)}</b></span><span>Tokens <b>{number(row.usage?.totalTokens)}</b></span><span>Phrase check <b>{row.baselinePass ? 'Pass' : 'Fail'}</b></span></div></div>}
       </> : <p className="rr-empty">No ticket observations are available in this report.</p>}
     </section>

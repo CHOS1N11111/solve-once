@@ -6,6 +6,8 @@ import { localStore } from '../src/benchmark.ts';
 import { connectionPlan, describePlan } from './connections.ts';
 import { connectMeko } from './meko.ts';
 import { createModelClient, type ModelClient } from './model.ts';
+import { fileApprovalStore } from './approvalStore.ts';
+import { memoryApprovalStore } from '../src/registry.ts';
 
 const host = '127.0.0.1:4175';
 const origin = `http://${host}`;
@@ -82,6 +84,9 @@ export async function serveDesk(args: string[], env: Record<string, string | und
   const session = createAssistant({
     connect: () => plan.meko ? connectMeko(env.MEKO_API_KEY!.trim(), env.MEKO_DATAPACK_ID!.trim()) : Promise.resolve(localStore()),
     model, meko: plan.meko, limits: plan.limits,
+    approvals: plan.meko
+      ? fileApprovalStore(fileURLToPath(new URL('../.approvals/', import.meta.url)), env.MEKO_DATAPACK_ID!.trim())
+      : memoryApprovalStore(),
   });
   try {
     const server = await preview({

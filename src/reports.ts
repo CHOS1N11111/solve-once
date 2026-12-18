@@ -130,12 +130,13 @@ export function inboxStats(state: Workspace) {
   for (const [id, reply] of Object.entries(state.resolved)) {
     if (reply.reviewedBy !== 'alex') continue
     totals.reviewed++
-    if (!reply.usedId) continue
+    if (!reply.usedId && !reply.check?.independent) continue
     totals.offered++
     if (!reply.reused) { totals.edited++; continue }
     totals.unchanged++
-    const source = sources.get(reply.usedId)
-    if (source && agents.has(id) && agents.get(id) !== source.agent) totals.crossAgent++
+    const source = reply.usedId ? sources.get(reply.usedId) : undefined
+    const author = source?.agent ?? reply.check?.sourceAgent
+    if (author && agents.has(id) && agents.get(id) !== author) totals.crossAgent++
     if (source && reply.language !== source.language) totals.crossLanguage++
   }
   return totals

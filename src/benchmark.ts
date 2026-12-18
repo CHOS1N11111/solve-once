@@ -1,7 +1,9 @@
 import type { ContextStore } from '../tools/meko.ts'
 import { expected, type Article, type Ticket } from './data.ts'
 import { findIssues } from './languages.ts'
+import { lessonMatches, validLesson } from './learning.ts'
 import { match } from './workspace.ts'
+import { passesRubric } from './rubric.ts'
 
 export type Sample = {
   ticketId: string
@@ -21,26 +23,9 @@ export type Report = { mode: 'local' | 'meko'; samples: Sample[] }
 
 type Receipt = { text: string; fix: string; sourceId: string; sourceAgent: Ticket['agent'] }
 
-// These scoring anchors are independent of the current guide. They never enter the context.
-const evidence: Record<string, string[]> = {
-  'export-large-project': ['smaller date ranges', 'task date filter', 'single header row'],
-  'slack-channel-access': ['invite the orbit app', 'reconnect that channel', 'test notification'],
-  'invite-existing-account': ['workspace invitation', 'existing account address', 'sign in'],
-  'billing-pending-hold': ['pending', 'settled', 'report both transaction ids'],
-  'timezone-due-dates': ['local timezone', 'refresh the task', 'explicit due time'],
-  'domain-verification': ['txt host and value', 'dns provider', 'verify again'],
-  'search-archived-tasks': ['include archived', 'search filters', 'relevant workspace'],
-  'upload-file-limit': ['compress or split', 'under 100 mb', 'share a link'],
-  'guest-project-access': ['share menu', 'add the guest directly', 'viewer or commenter'],
-  'restore-deleted-task': ['trash', 'restore within 30 days', 'original project'],
-  'two-factor-recovery': ['unused saved code', 'replace the authenticator', 'new recovery codes'],
-  'calendar-feed-refresh': ['refresh the subscription', 'calendar feed url', 'refresh interval'],
-}
-
 export function matchesFixture(ticket: Ticket, issue: string | undefined, response: string) {
   if (!issue || issue !== expected[ticket.id]) return false
-  const answer = response.toLowerCase()
-  return evidence[issue]?.every(phrase => answer.includes(phrase)) ?? false
+  return passesRubric(issue, response)
 }
 
 function guideContext(query: string, article: Article) {
@@ -148,6 +133,19 @@ export async function benchmark(
   return samples
 }
 
+// Candidate retrieval is deliberately broader than approval. A similar issue may
+// be excluded, expired or withdrawn. The reviewer rules are applied after search.
+export function localCandidates(records: string[], query: string): string[] {
+  const issues = new Set(findIssues(query).map(article => article.id))
+  return records.filter(text => {
+    try {
+      const { issue, lesson } = JSON.parse(text)
+      if (issues.has(issue)) return true
+      return validLesson(lesson) && lessonMatches({ ...lesson, exclusions: [] }, query)
+    } catch { return false }
+  }).reverse().slice(0, 5)
+}
+
 // Create a fresh instance per run. Both agents share only this instance's saved memories.
 export function localStore(): ContextStore {
   const memory: string[] = []
@@ -156,11 +154,8 @@ export function localStore(): ContextStore {
   return {
     async search(_agent, query) {
       ensureOpen()
-      const issues = new Set(findIssues(query).map(article => article.id))
       return {
-        memory: memory.filter(text => {
-          try { return issues.has(JSON.parse(text).issue) } catch { return false }
-        }).reverse().slice(0, 5),
+        memory: localCandidates(memory, query),
         knowledge: [], conversations: [],
       }
     },

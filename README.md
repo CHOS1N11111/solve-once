@@ -2,7 +2,7 @@
 
 A support team should be able to use a correction from yesterday's ticket without repeating yesterday's investigation. SolveOnce lets a reviewer approve a fix, shows which ticket taught it, and checks that another agent can retrieve the same revision.
 
-Built for [ContextCon · Agentic Support](https://www.hackerearth.com/lp/challenges/contextcon). Orbit, the product in the demo, is fictional. The dataset contains 36 synthetic tickets across 12 issue families.
+Built for [ContextCon · Agentic Support](https://www.hackerearth.com/lp/challenges/contextcon). Orbit, the product in the demo, is fictional. The inbox contains 36 synthetic tickets across 12 issue families. A separate 48-ticket transfer test covers 12 more issues outside the guide.
 
 ## Run locally
 
@@ -20,10 +20,22 @@ Open [the workspace](http://127.0.0.1:5173/). The default app runs in the browse
 1. Open [ticket #1047](http://127.0.0.1:5173/#inbox/1047). Choose **Check context**. Theo has a guide for Slack notifications and no verified match in the search index.
 2. Review or edit the reply. Leave **Save this fix to shared memory** checked and choose **Approve & resolve**. This adds a reviewed version to the browser workspace.
 3. Choose **Publish to local index**, read the proposed record and select **Publish fix**. This is a separate, explicit write.
-4. Open **Similar ticket #1035** and choose **Check context**. Iris verifies the exact revision from #1047. The source link opens Theo's review. The connection badge shows two searches, one write and zero model requests.
-5. Retire the fix in **Memory** and reopen #1035 before resolving it. The old suggestion stays blocked even if a copy still exists in the index. Resolved tickets retain their history.
+4. Choose **Test a new session**, reload the page and select **Search shared memory**. Iris should retrieve the exact revision from #1047 with a different question. The request contains only a ticket ID, subject, message and agent. The result shows its source, version and expiry.
+5. Retire the fix in **Memory**. Repeat the [Slack lookup](http://127.0.0.1:5173/#handoff/slack). A search can still find the old record, but the reviewer has withdrawn its approval. The answer stays hidden.
 
-The static demo uses an in-memory index that resets on reload. Workspace approvals persist in the current browser. An active revision can be published from **Memory**. Reset the demo from the account menu to restore the starting inbox.
+For a handoff in the same workspace, try **Similar ticket #1035** after step 3. Its **Check context** action checks the current workspace revision against the search results. The independent lookup above works without supplying that revision.
+
+The static demo stores the inbox, published records and approval fingerprints separately in the current browser. A reload clears usage counters and draft caches. **Reset demo** in the account menu clears local publications and restores the sample inbox. The demo uses a single trusted workspace per origin. Browser storage is editable by anyone with access to the browser.
+
+### Teach an unfamiliar issue
+
+1. Choose **New ticket** (+), load **Board freeze** and create the ticket. Select **Check published fixes** to see the first miss.
+2. Choose **Use specialist example**. Review the proposed reply, required conditions and exclusions. Choose **Approve & resolve** and publish the fix to the local index.
+3. Select **Test a new session** and search for the paraphrased request. Then select **Offline counterexample** and search again. The second ticket needs a specialist even though it shares the symptoms.
+
+For a different unknown ticket, enter a reply and enable **Teach the team a new issue**. Give it a title and 2–5 distinct conditions, one per line. Every line must match the original ticket. Use `|` for alternatives on a line and enter up to five exclusions. The [matcher](src/learning.ts) supports explicit synonyms and common negations. It cannot infer a new synonym or interpret arbitrary prose. Manual replies remain private by default. Ambiguous tickets require review.
+
+The [independent search](http://127.0.0.1:5173/#handoff/lookup) accepts free-form questions and never generates a fallback answer. It checks the exact record, current SHA-256 approval fingerprint, issue scope, language and expiry. Conflicting matches, exclusions and missing approvals lead to review. The local index keeps up to 128 records and five results per search. Use a fresh browser profile or reset the demo for a clean rehearsal.
 
 Click the **AR** avatar to open the fictional **Alex Rivers** account menu. [Profile](http://127.0.0.1:5173/#profile) shows your reviews, active shared solutions and escalations, excluding preloaded sample reviews. Edit the demo name and bio or open **Settings**. Changes stay in this browser without creating an account.
 
@@ -39,7 +51,7 @@ Sharing a different reply for an approved issue pauses both versions. Compare th
 
 The interface is in English. Ticket routing and approved replies support **English, Chinese and Spanish** for the bundled issue families. Choose **New ticket** (+), select the **Chinese** or **Spanish** export preset, and create the ticket to try localized reuse.
 
-Bundled fixes include reviewed translations. After a custom revision, approve each missing translation in Memory before reuse in that language. Unknown or ambiguous requests require human review and cannot teach new routing rules. Language support uses deterministic fixtures.
+Bundled fixes include reviewed translations. After a custom revision, approve each missing translation in Memory before reuse in that language. A corrected translation creates a new revision while retaining the original expiry. The independent lookup uses only the published language. Other languages require an approved workspace translation. Language detection uses deterministic rules and honors common explicit reply-language requests.
 
 ## Connect a model and Meko
 
@@ -83,7 +95,11 @@ After checking the plan, append `--confirm-live` to the chosen command to enable
 
 - **Check context** previews the ticket subject and message before any external search. The [Meko MCP adapter](https://docs.mekodata.ai/reference/mcp-server/) discovers the tool schemas and calls `context_search`. Only the exact, active reviewed record in the memory bucket qualifies for reuse. Knowledge and conversation hits contribute counts only.
 - A verified match skips generation. On a miss, an enabled model receives the subject, message and approved steps from the workspace or guide. Review the result, switch to the original text or edit it. Raw retrieved passages, profile fields and internal notes stay out of the prompt.
-- **Publish to Meko** previews the fix and its provenance before calling `memory_add`. Approval alone only updates the workspace. Expired, disputed and withdrawn fixes cannot be published. Later reviews block obsolete versions locally without deleting remote records.
+- **Publish to Meko** previews the fix and its provenance before calling `memory_add`. Approval alone only updates the workspace. Expired, disputed and withdrawn fixes cannot be published. The preview includes specialist conditions and exclusions for newly taught issues. Later reviews block obsolete versions through the local approval store without deleting remote records.
+
+The local Node desk keeps its index in memory until shutdown. A Meko-enabled desk stores approval fingerprints under the ignored `.approvals/` directory, scoped by hashed datapack and issue IDs. After a restart it needs the same approval directory and datapack for independent retrieval. The server checks local storage before writing to Meko. A successful remote write can still outlive a failed local registration. Desktop review actions withdraw only the matching digest and consume no search, write or generation allowance. Use one desk process per approval directory.
+
+Normal draft checks refresh a cached miss after 30 seconds. **Restore checked draft** can recover a current cached draft when the search limit has been reached. Verified drafts are checked against the approval store again before inbox approval. A fresh lookup always performs its own search for an eligible ticket.
 
 Use fictional ticket text and solutions. The adapters have offline protocol tests. Provider compatibility, deployed Meko schemas and indexing delays still require a live run.
 
@@ -94,9 +110,11 @@ npm run compare
 npm run compare -- --full
 ```
 
-Both commands above are offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run has a fresh identifier. Only the pre-reviewed fixture solution for the first ticket in each family is written. Generated drafts never become automatic approvals.
+Both commands above are offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run has a fresh identifier. Retrieval requests carry only the question and agent metadata. Only the pre-reviewed fixture solution for the first ticket in each family is written. Generated drafts never become automatic approvals.
 
-When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. **Actual model calls** includes those control requests. **Potential calls avoided** describes the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. Fixed phrase checks can reject valid paraphrases.
+When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. **Actual model calls** includes those control requests. **Potential calls avoided** describes the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. The independent English action checks can reject valid paraphrases.
+
+Confirmed service comparisons create a local `reports/progress-*.json` snapshot. It records phase, completed tickets, attempted operations and reported token totals. A pending or unreported generation counts as unknown usage. The snapshot excludes prompts, answers and credentials. Inspect it after an interruption before planning another run. It cannot resume an interrupted run or determine provider billing.
 
 Open [Insights](http://127.0.0.1:5173/#insights) and choose **Import report** to replay the resulting `reports/session-*.json`. Compare first and repeat tickets by search, generation and write time, operation count and model tokens. Step through the sources to distinguish verified matches from misses. Imported data is self-reported.
 
@@ -117,6 +135,18 @@ Open [the recorded session](http://127.0.0.1:4173/#insights). The build validate
 
 After building, run `npm run handoff` and open [the dedicated session](http://127.0.0.1:4174/?handoff=1). One process serves one handoff. The Meko-enabled session connects on **Search as Theo**. It accepts only predefined synthetic tickets and reviewed choices.
 
+## Test transfer to new issues
+
+Choose **Run transfer test** in [Insights](http://127.0.0.1:5173/#insights) or run `npm run study`. This offline test creates fresh assistants for 48 questions. A specialist supplies a predefined answer and matching rules after each first encounter. Subsequent readers share a search index and a separate approval registry. The raw workflow uses the first search hit from the same index. The reviewed workflow checks the current authorization and scope before answering.
+
+| Workflow | Correct repeats | Unsafe answers | Correct handling |
+| --- | ---: | ---: | ---: |
+| Guide only | 0/12 | 0 | 36/48 |
+| First search hit | 12/12 | 24 | 24/48 |
+| Reviewed memory | 12/12 | 0 | 48/48 |
+
+Correct handling includes sending 12 initial requests, 12 excluded cases and 12 requests with withdrawn fixes to review. Only the 12 valid repeats should receive the exact expert fix. Each ticket in the UI shows all three decisions. These are designed, deterministic scenarios. They test the decision rules and provide no estimate of real ticket accuracy, model quality or cost savings.
+
 ## Measure reuse
 
 Open **Insights** and choose **Run local benchmark**, or run the evaluator from a terminal.
@@ -136,7 +166,7 @@ Expand **Inbox reviews** to see which suggested fixes the demo reviewer accepted
 
 | Metric | Interpretation |
 | --- | --- |
-| Expected answers | Scoring checks the issue ID and a fixed set of English action phrases independent of the current guide. This measures fixture consistency and cannot establish model quality. |
+| Expected answers | Scoring checks the issue ID, required English actions, key limits and contradictory instructions using a [separate rubric](src/rubric.ts). This measures fixture consistency and cannot establish model quality. |
 | Verified reuses | The search returned the exact approval from the same run. A guide fallback can be correct without earning a reuse. |
 | Cross-agent reuses | The author of the retrieved fix and the responding agent differ. |
 | Context tokens | Exact `o200k_base` token count of the ticket and the evidence prepared for a reply. No model inference or billing is measured. |
@@ -172,6 +202,8 @@ Tests use in-memory stores and mocked transports. The production build in `dist/
 
 - [Ticket data and playbook](src/data.ts)
 - [Review and retirement rules](src/workspace.ts)
+- [Learning rules](src/learning.ts) and [independent lookup](src/assist.ts)
+- [Transfer study](src/transferStudy.ts) and [synthetic specialist scenarios](src/scenarios.ts)
 - [Interactive handoff](src/handoff.ts)
 - [Benchmark and scoring](src/benchmark.ts)
 - [Local paired measurement runner](tools/measure.ts)

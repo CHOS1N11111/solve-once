@@ -1,6 +1,7 @@
 import { articles, tickets, type Article, type Ticket } from './data.ts'
 import { detectLanguage, findIssues, guideFix, type Language } from './languages.ts'
 import type { DraftResult } from './assist.ts'
+import { lessonArticle, lessonId, lessonMatches, validLesson, type Lesson } from './learning.ts'
 
 export const day = 86_400_000
 export const languages: Language[] = ['en', 'zh', 'es']
@@ -8,6 +9,7 @@ type Reviewer = 'alex' | 'sample'
 export type MemoryStatus = 'active' | 'expired' | 'incorrect' | 'retired' | 'conflict'
 
 export type Memory = {
+  lesson?: Lesson
   id: string
   articleId: string
   sourceId: string
@@ -54,7 +56,7 @@ export type Decision = {
   review?: Memory
 }
 
-type Review = { now?: number; lifetimeDays?: number; reviewedBy?: Reviewer }
+type Review = { now?: number; lifetimeDays?: number; reviewedBy?: Reviewer; lesson?: Lesson }
 const sourceTickets = ['1013', '1015', '1017', '1019', '1020', '1022', '1024', '1034', '1036']
 
 function validity(options: Review) {
@@ -110,6 +112,12 @@ function checkCorrection(state: Workspace, articleId: string, fix: string, varia
 export function investigate(ticket: Ticket, memories: Memory[], now = Date.now()): Decision {
   const language = detectLanguage(issueText(ticket))
   const matches = findIssues(issueText(ticket))
+  const seen = new Set<string>()
+  for (const { articleId, lesson } of memories) {
+    if (!lesson || seen.has(articleId)) continue
+    seen.add(articleId)
+    if (lessonMatches(lesson, issueText(ticket)) && lessonId(lesson) === articleId) matches.push(lessonArticle(lesson))
+  }
   if (matches.length !== 1) {
     return { language, blocked: matches.length > 1, reason: matches.length ? 'ambiguous' : undefined, fix: '' }
   }
@@ -162,9 +170,17 @@ export function expireMemory(state: Workspace, id: string, now = Date.now()): Wo
 
 export function approveTranslation(state: Workspace, id: string, language: Language, text: string, now = Date.now()): Workspace {
   const memory = current(state, id, ['active'], now)
-  if (localized(memory, language) || !text.trim() || text.trim().length > 2000) throw new Error('Choose a missing language and provide its translation.')
-  checkCorrection(state, memory.articleId, text)
-  return revise(state, id, { translations: { ...memory.translations, [language]: text.trim() } })
+  const translated = text.trim()
+  if (!languages.includes(language) || language === memory.language || !translated || translated.length > 2000 ||
+      localized(memory, language) === translated) throw new Error('Provide a different translation in another language.')
+  checkCorrection(state, memory.articleId, translated)
+  const variants = { ...memory.translations, [language]: translated }
+  if (!localized(memory, language)) return revise(state, id, { translations: variants })
+  const replacement: Memory = {
+    ...memory, id: 'revision-' + (state.memories.length + 1), reviewedAt: now, reviewedBy: 'alex',
+    translations: variants, replaces: id,
+  }
+  return { ...state, memories: [replacement, ...revise(state, id, { archived: true }).memories] }
 }
 
 // Revalidate an expired fix, replace a withdrawn one or approve a correction.
@@ -178,12 +194,13 @@ export function reviseMemory(state: Workspace, id: string, text: string, options
   }
   const related = state.memories.filter(m => m.articleId === original.articleId)
   if (related[0].id !== id || related.some(m => m.id !== id && !m.archived)) throw new Error('Review the current version instead.')
-  const article = articles.find(a => a.id === original.articleId)!
+  const article = articles.find(a => a.id === original.articleId)
   const replacement: Memory = {
     id: 'revision-' + (state.memories.length + 1), articleId: original.articleId,
     sourceId: original.sourceId, agent: original.agent, archived: false, replaces: id,
     language: original.language, fix, ...validity(options),
-    translations: same ? original.translations : translations(article, original.language, fix),
+    translations: same ? original.translations : article ? translations(article, original.language, fix) : {},
+    ...(original.lesson && { lesson: original.lesson }),
   }
   checkCorrection(state, original.articleId, fix, replacement.translations)
   const previous = revise(state, id, { archived: true })
@@ -212,7 +229,15 @@ export function rejectConflict(state: Workspace, id: string, reason: string): Wo
 export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, share = true, options: Review = {}): Workspace {
   fix = fix.trim()
   if (!fix || fix.length > 2000 || state.resolved[ticket.id]) throw new Error('Invalid or duplicate resolution.')
-  const { memory, article, language, reason, fix: suggestion } = investigate(ticket, state.memories, options.now)
+  const decision = investigate(ticket, state.memories, options.now)
+  const { memory, language, reason, fix: suggestion } = decision
+  const lesson = options.lesson
+  if (lesson && (!share || decision.article || reason || !validLesson(lesson) || !lessonMatches(lesson, issueText(ticket)) ||
+      state.memories.some(m => m.articleId === lessonId(lesson)))) {
+    throw new Error('Define at least two distinct conditions that match this new issue. Check the exclusions and existing fixes.')
+  }
+  const article = lesson ? lessonArticle(lesson) : decision.article
+  const scope = lesson ?? memory?.lesson ?? decision.review?.lesson
   const reused = Boolean(memory && fix === suggestion)
   const resolution: Resolution = {
     fix, articleId: article?.id, usedId: memory?.id, escalated: Boolean(state.escalations[ticket.id]),
@@ -221,7 +246,7 @@ export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, sha
   let memories = state.memories
   if (share && article && !reused) {
     if (reason === 'conflict' || reason === 'translation') throw new Error('Review the existing memory first.')
-    const variants = translations(article, language, fix)
+    const variants = scope ? {} : translations(article, language, fix)
     checkCorrection(state, article.id, fix, variants)
     if (memory) {
       memories = revise(state, memory.id, { flag: 'conflict' }).memories
@@ -232,6 +257,7 @@ export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, sha
     memories = [{
       id: resolution.createdId, articleId: article.id, agent: ticket.agent, language, fix,
       sourceId: ticket.id, archived: false, ...validity(options), translations: variants,
+      ...(scope && { lesson: structuredClone(scope) }),
       flag: memory ? 'conflict' : undefined,
     }, ...memories]
   }
@@ -256,8 +282,8 @@ export function upgradeWorkspace(state: Workspace, now = Date.now()): Workspace 
     return { ...memory, ...validity({ now, reviewedBy: reviewer(memory.sourceId) }), language: 'en' as const,
       translations: article ? translations(article, 'en', memory.fix) : {} }
   })
-  for (const article of articles) {
-    const competing = memories.filter(m => m.articleId === article.id && !m.archived && memoryStatus(m, now) !== 'expired')
+  for (const issue of new Set(memories.map(m => m.articleId))) {
+    const competing = memories.filter(m => m.articleId === issue && !m.archived && memoryStatus(m, now) !== 'expired')
     if (competing.length > 1) for (const memory of competing) memory.flag = 'conflict'
   }
   const resolved = Object.fromEntries(Object.entries(state.resolved).map(([id, r]) => [id,
@@ -273,7 +299,7 @@ export function newTicket(state: Workspace, subject: string, message: string): T
     age: 0, subject: subject.trim(), message: message.trim(),
     category: 'Other', agent: state.extra.length % 2 ? 'Iris' : 'Theo',
   }
-  ticket.category = match(ticket)?.category ?? 'Other'
+  ticket.category = investigate(ticket, state.memories).article?.category ?? 'Other'
   return ticket
 }
 
@@ -284,8 +310,9 @@ export function reuseCount(state: Workspace, memory: Memory) {
 export function ticketDecision(state: Workspace, ticket: Ticket): Decision {
   const result = state.resolved[ticket.id]
   if (!result) return investigate(ticket, state.memories)
+  const lesson = state.memories.find(m => m.articleId === result.articleId)?.lesson
   return {
-    article: articles.find(a => a.id === result.articleId),
+    article: lesson ? lessonArticle(lesson) : articles.find(a => a.id === result.articleId),
     memory: state.memories.find(m => m.id === result.usedId),
     language: result.language, fix: result.fix, blocked: false,
   }

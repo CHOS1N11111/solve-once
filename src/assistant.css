@@ -18,6 +18,23 @@
 .draft-evidence.verified b, .published { color: var(--green) }
 .memory-review .publish-control, .memory-review .published { margin-top: 14px }
 .publish-control button { text-align: left }
+.published-links, .handoff-intro { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
+.memory-review .published-links { margin-top: 14px }
+.memory-review .published-links .published { margin-top: 0 }
+.teach-fix { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 16px }
+.teach-fix > .row { flex-wrap: wrap; gap: 12px }
+.teach-fix .checkbox { margin: 0; font-weight: 560 }
+.lesson-fields { margin-top: 16px; display: grid; gap: 13px }
+.lesson-fields label { display: grid; gap: 5px; font-weight: 560; font-size: 13px; color: var(--body) }
+.lesson-fields input, .draft-inner .lesson-fields textarea { font-weight: 440; font-size: 13px; min-height: 0; margin: 0; line-height: 1.55 }
+.lesson-fields small, .private-reuse { line-height: 1.55 }
+.lesson-pass { color: var(--green) }
+.lesson-hint { color: #884515 }
+.private-reuse { display: block; margin-top: 12px }
+@media (max-width: 720px) {
+  .lesson-fields input, .draft-inner .lesson-fields textarea { font-size: 16px }
+  .handoff-intro .secondary { font-size: 12px; padding-inline: 10px; min-height: 33px }
+}
 .modal-body .review-preview { background: #f6f7fb; padding: 13px; border-radius: 8px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; max-height: 28dvh; overflow-y: auto }
 .publish-control small { line-height: 1.55; display: block }
 .draft-inner .draft-evidence + .checkbox { align-items: flex-start }
