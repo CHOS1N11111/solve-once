@@ -50,11 +50,15 @@ function harness(options: {
 
 test('the default pair is completely offline and writes one privacy-safe report', async () => {
   const h = harness()
+  const started = Date.now()
   const report = await runComparison([], {}, h.overrides)
   assert.ok(report)
   assert.equal(report.format, 'solve-once/run-v1')
   assert.equal(report.model, false)
   assert.equal(report.meko, false)
+  assert.equal(report.method, 'orbit-actions-v2')
+  assert.equal(new Date(report.recordedAt!).toISOString(), report.recordedAt)
+  assert.ok(Date.parse(report.recordedAt!) >= started && Date.parse(report.recordedAt!) <= Date.now())
   assert.deepEqual(report.rows.map(row => row.ticketId), ['1024', '1048'])
   assert.ok(report.rows.every(row => row.baselinePass && row.sharedPass))
   assert.equal(report.rows[0].published, true)
@@ -65,6 +69,18 @@ test('the default pair is completely offline and writes one privacy-safe report'
   assert.equal(h.calls.writes, 1)
   assert.deepEqual(h.reports, [report])
   assert.deepEqual(parseRunReport(JSON.stringify(report)), report)
+})
+
+test('new report provenance is generated locally for injected runs and cannot copy configuration text', async () => {
+  const h = harness()
+  const config = { method: 'PRIVATE_METHOD', recordedAt: 'PRIVATE_TIME', RECORDED_AT: 'PRIVATE_TIMESTAMP' }
+  const started = Date.now()
+  const report = await runComparison([], config, h.overrides)
+  assert.ok(report)
+  assert.equal(report.method, 'orbit-actions-v2')
+  assert.ok(Date.parse(report.recordedAt!) >= started && Date.parse(report.recordedAt!) <= Date.now())
+  assert.deepEqual(h.reports, [report])
+  for (const text of Object.values(config)) assert.equal(JSON.stringify(report).includes(text), false)
 })
 
 test('full offline comparison keeps chronological order and publishes twelve issue families once', async () => {
@@ -152,6 +168,7 @@ test('publishes only the fixture-approved guide even when the first generated an
   assert.equal(report.rows[1].sourceId, '1024')
   assert.equal(h.saved.length, 1)
   assert.ok(h.saved[0].includes(articles[0].fix))
+  assert.equal(Object.hasOwn(JSON.parse(h.saved[0]), 'translations'), false)
   assert.ok(!h.saved[0].includes('Unreviewed generated advice.'))
 })
 

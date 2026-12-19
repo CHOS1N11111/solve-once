@@ -166,7 +166,7 @@ function App() {
     {page === 'memory' && <Library {...actions} lifetimeDays={preferences.lifetimeDays} memoryId={id}/>}
     {page === 'profile' && <ProfilePage profile={preferences.profile} state={state} openTicket={openTicket}
       edit={() => setModal('edit-profile')} settings={() => setModal('settings')}/>}
-    {page === 'handoff' && (['lookup', 'board', 'slack'].includes(id)
+    {page === 'handoff' && (['lookup', 'board', 'slack', 'export', 'offline'].includes(id)
       ? <FreshLookup key={id} preset={id}/> : <HandoffPage/>)}
     {page === 'insights' && <Insights {...actions}/>}
     {notice && <div className="toast row" role="status"><Check size={16}/>{notice}</div>}

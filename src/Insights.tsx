@@ -1,6 +1,7 @@
+import { duration as time } from './ui.tsx'
 import { RecoveryStudy } from './RecoveryStudy.tsx'
 import { useEffect, useRef, useState } from 'react'
-import { Download, FileUp, Play, ChartColumn, ChevronDown, RotateCcw } from 'lucide-react'
+import { Download, FileUp, Play, ChartColumn, ChevronDown } from 'lucide-react'
 import { tickets } from './data.ts'
 import { benchmark, localStore, type Report, type Sample } from './benchmark.ts'
 import { contextCounter } from './contextTokens.ts'
@@ -8,6 +9,7 @@ import { inboxStats, pairedSummary, parseReport, summarize } from './reports.ts'
 import { MemoryChecks } from './MemoryChecks.tsx'
 import { RunReplay } from './RunReplay.tsx'
 import { parseRunReport, type RunReport } from './runReport.ts'
+import { parseTransferReport, type TransferReport } from './transferReport.ts'
 import type { Actions } from './main.tsx'
 
 type SavedRun =
@@ -25,9 +27,10 @@ function loadRecording(): SavedRun | undefined {
 const recording = loadRecording()
 let lastRun = recording
 
-function time(ms: number) {
-  return (ms === 0 ? '0' : ms < 0.001 ? '<0.001' : ms.toFixed(ms < 1 ? 3 : 1)) + ' ms'
-}
+const sections = ['Overview', 'Transfer test', 'Memory checks', 'Inbox reviews'] as const
+type Section = typeof sections[number]
+let lastTransfer: TransferReport | undefined
+let lastSection: Section = 'Overview'
 
 function Results({ report, imported }: { report: Report; imported: boolean }) {
   const all = summarize(report.samples)
@@ -57,7 +60,7 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
       <div><small>Cross-agent reuses</small><strong>{all.crossAgent}</strong></div>
     </div>
     <section className="comparison">
-      <div className="row between compare-heading"><h2>{phase ? 'First vs. repeat' : 'Same tickets, two workflows'}</h2>
+      <div className="row between compare-heading"><h2>{phase ? 'First vs. repeat' : 'Workflow comparison'}</h2>
         {paired.count > 0 && <div className="row scope" aria-label="Comparison">
           <button aria-pressed={scope === 'repeat'} disabled={!repeats.length} onClick={() => setScope('repeat')}>Repeats ({repeats.length})</button>
           <button aria-pressed={scope === 'all'} onClick={() => setScope('all')}>All ({all.count})</button>
@@ -68,7 +71,7 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
         <div><small>Context per ticket</small><b>{difference === undefined ? 'No baseline tokens' :
           difference === 0 ? 'No change' : Math.abs(difference).toFixed(1) + '% ' + (difference < 0 ? 'less' : 'more')}</b></div>
         <div><small>Expected answers</small><b>{left.correct}/{paired.count} → {right.correct}/{paired.count}</b></div>
-        <div><small>Simulated reviews skipped</small><b>{paired.reviewsAvoided}</b></div>
+        <div><small>Simulated reviews saved</small><b>{paired.reviewsAvoided}</b></div>
       </div>}
       <div className="row between compare-legend"><b>Average per ticket</b>
         <div className="row legend"><span>{phase ? 'First (' + (all.count - repeats.length) + ')' : 'Guide only'}</span>
@@ -83,18 +86,27 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
           <span>{field === 'avgMs' ? time(group[field]) : group[field].toFixed(field === 'avgTokens' ? 2 : 1)}</span>
         </div>)}</div>
       </div>)}
-      <p className="fine">{phase ? 'Both phases use shared memory. ' : 'Both workflows use the same tickets and guide. Only the shared workflow retrieves and saves verified fixes. '}
-        Tokens count prepared context using o200k_base. Timing excludes token counting, scoring and reviewer wait. Browser times can round to zero.
-        Action checks look for the intended issue, required steps and key limits. They can miss valid paraphrases. No model is called.</p>
+      <details className="insight-method"><summary>Method</summary>
+        <p>Context uses o200k_base. The guide and shared workflows run without a model. Time excludes token counting, grading and human review. A browser can round short timings to zero.</p>
+        <p>Paired results use identical tickets. Phase averages compare different tickets. Rule checks can reject valid wording.</p>
+      </details>
     </section>
   </>
 }
 
 function Traces({ report }: { report: Report }) {
   const [selected, setSelected] = useState<Sample | null>(null)
-  return <div className="run-list">
-      <h2>Ticket traces</h2>
-      {report.samples.map(sample => <div key={sample.ticketId}>
+  const [filter, setFilter] = useState('all')
+  const visible = report.samples.filter(row => filter === 'all' || (filter === 'miss' && row.phase === 'repeat' && !row.sourceId) ||
+    (filter === 'cross' && row.sourceAgent && row.sourceAgent !== row.agent) || (filter === 'failed' && (!row.correct || row.baseline?.correct === false)))
+  return <details className="run-list">
+      <summary>Ticket traces · {report.samples.length}</summary>
+      <div className="trace-filter"><select aria-label="Filter benchmark tickets" value={filter} onChange={e => setFilter(e.target.value)}>
+        <option value="all">All tickets</option><option value="cross">Cross-agent</option>
+        <option value="miss">Missed repeats</option><option value="failed">Failed checks</option>
+      </select></div>
+      {!visible.length && <p className="trace-none">No matching tickets.</p>}
+      {visible.map(sample => <div key={sample.ticketId}>
         <button className="run-item row" aria-expanded={sample === selected} onClick={() => setSelected(sample === selected ? null : sample)}>
           <span>#{sample.ticketId}</span>
           <b>{tickets.find(t => t.id === sample.ticketId)?.subject}</b>
@@ -113,12 +125,15 @@ function Traces({ report }: { report: Report }) {
           <small>{sample.tokens} tokens · {sample.steps.length} steps · {time(sample.elapsedMs)}</small>
         </div>}
       </div>)}
-    </div>
+    </details>
 }
 
 export function Insights({ state }: Actions) {
   const stats = inboxStats(state)
   const [run, setRun] = useState(lastRun)
+  const [study, setStudy] = useState(lastTransfer)
+  const [section, setSection] = useState<Section>(lastSection)
+  const show = (name: Section) => { lastSection = name; setSection(name); setError('') }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const upload = useRef<HTMLInputElement>(null)
@@ -135,8 +150,6 @@ export function Insights({ state }: Actions) {
 
   async function simulate() {
     const current = ++operation.current
-    lastRun = undefined
-    setRun(undefined)
     setError('')
     setBusy(true)
     const store = localStore()
@@ -146,6 +159,7 @@ export function Insights({ state }: Actions) {
       if (current !== operation.current) return
       lastRun = { kind: 'benchmark', report: { mode: 'local', samples }, imported: false, version: ++runVersion }
       setRun(lastRun)
+      show('Overview')
     } catch {
       if (current === operation.current) setError('Could not load the local benchmark. Reload the page and try again.')
     } finally {
@@ -156,8 +170,6 @@ export function Insights({ state }: Actions) {
 
   async function read(file: File) {
     const current = ++operation.current
-    lastRun = undefined
-    setRun(undefined)
     setError('')
     setBusy(true)
     try {
@@ -166,60 +178,75 @@ export function Insights({ state }: Actions) {
       const value: unknown = JSON.parse(raw)
       const format = value && typeof value === 'object' && !Array.isArray(value)
         ? (value as Record<string, unknown>).format : undefined
+      if (current !== operation.current) return
+      if (format === 'solve-once/transfer-v1') {
+        lastTransfer = parseTransferReport(raw)
+        setStudy(lastTransfer)
+        show('Transfer test')
+        return
+      }
       const next: SavedRun = format === 'solve-once/run-v1'
         ? { kind: 'session', report: parseRunReport(raw), version: ++runVersion }
         : { kind: 'benchmark', report: parseReport(raw), imported: true, version: ++runVersion }
       if (current !== operation.current) return
       lastRun = next
-      setRun(lastRun)
+      setRun(next)
+      show('Overview')
     } catch {
-      if (current === operation.current) setError('Select a SolveOnce JSON report with 2 or 36 synthetic tickets. The limit is 128 KB for session reports and 256 KB for benchmarks.')
+      if (current === operation.current) setError('Choose a valid SolveOnce session, benchmark or transfer report.')
     } finally {
       if (current === operation.current) setBusy(false)
     }
   }
 
   return <main className="page"><div className="page-inner analytics">
-    <div className="page-intro">
+    <div className="insight-top row between">
       <h1>Insights</h1>
-      <p>Compare context size, processing time and answer quality with and without shared memory.</p>
+      <div className="row run-actions">
+        {section === 'Overview' && <>
+          {recording && run !== recording && <button className="secondary" disabled={busy} onClick={() => {
+            lastRun = recording
+            setRun(lastRun)
+            setError('')
+          }}>Recorded session</button>}
+          <button className="primary" disabled={busy} onClick={simulate}>
+            <Play size={15}/>{busy ? 'Running…' : 'Run local benchmark'}</button>
+        </>}
+        {(section === 'Overview' || section === 'Transfer test') &&
+          <button className="secondary" disabled={busy} onClick={() => upload.current?.click()}><FileUp size={15}/>Import report</button>}
+        <input hidden type="file" accept=".json" ref={upload} onChange={event => {
+          const file = event.currentTarget.files?.[0]
+          if (file) void read(file)
+          event.currentTarget.value = ''
+        }}/>
+      </div>
     </div>
-    <div className="row run-actions">
-      <button className="primary" disabled={busy} onClick={simulate}>
-        {run ? <RotateCcw size={16}/> : <Play size={16}/>}{busy ? 'Running…' : 'Run local benchmark'}</button>
-      <button className="secondary" disabled={busy} onClick={() => upload.current?.click()}><FileUp size={16}/>Import report</button>
-      {recording && run !== recording && <button className="secondary" disabled={busy} onClick={() => {
-        lastRun = recording
-        setRun(lastRun)
-        setError('')
-      }}><Play size={16}/>Recorded session</button>}
-      <input hidden type="file" accept=".json" ref={upload} onChange={event => {
-        const file = event.currentTarget.files?.[0]
-        if (file) void read(file)
-        event.currentTarget.value = ''
-      }}/>
+    <div className="tabs row insight-tabs" role="group" aria-label="Insights views">
+      {sections.map(name => <button key={name} aria-pressed={name === section} onClick={() => show(name)}>{name}</button>)}
     </div>
     {error && <p className="caution" role="alert">{error}</p>}
-    <RecoveryStudy/>
-    {run ? run.kind === 'session'
-      ? <RunReplay key={run.version} report={run.report} bundled={run.bundled} clear={clearRun}/>
-      : <Results key={run.version} report={run.report} imported={run.imported}/> :
-      <section className="empty-run">
-        <ChartColumn size={32}/><h2>Replay 36 synthetic tickets</h2>
-        <p>Compare guide-only answers with a shared memory that starts empty. Two agents handle 12 new issues and 24 repeats. Each reuse must match the approved source record.</p>
-        <small>Your {Object.keys(state.resolved).length} reviewed inbox tickets stay unchanged.</small>
-      </section>}
-    <MemoryChecks/>
-    <details className="inbox-stats">
-      <summary className="row"><h2>Inbox reviews</h2><small>{stats.reviewed} reviewed locally</small><ChevronDown size={16}/></summary>
-      <p className="fine">These counts come from the demo account’s actual approvals in this browser. They exclude sample history and benchmark runs.</p>
-      {stats.reviewed ? <div className="pair-results">
-        <div><small>Used unchanged</small><b>{stats.unchanged} / {stats.offered} suggested</b></div>
-        <div><small>Edited before approval</small><b>{stats.edited}</b></div>
-        <div><small>Cross-agent reuses</small><b>{stats.crossAgent}</b></div>
-        <div><small>Cross-language reuses</small><b>{stats.crossLanguage}</b></div>
-      </div> : <p className="fine">Approve a suggested fix in the <a href="#inbox">inbox</a> to see whether it was used unchanged, edited or translated.</p>}
-    </details>
-    {run?.kind === 'benchmark' && <Traces key={run.version} report={run.report}/>}
+    <div hidden={section !== 'Overview'}>
+      {run ? run.kind === 'session'
+        ? <RunReplay key={run.version} report={run.report} bundled={run.bundled} clear={clearRun}/>
+        : <><Results key={run.version} report={run.report} imported={run.imported}/><Traces key={'traces-' + run.version} report={run.report}/></>
+        : <section className="empty-run">
+          <ChartColumn size={32}/><h2>36 tickets · 24 repeats</h2>
+          <p>Run a local comparison or import a recorded session.</p>
+        </section>}
+    </div>
+    <div hidden={section !== 'Transfer test'}><RecoveryStudy imported={study}/></div>
+    <div hidden={section !== 'Memory checks'}><MemoryChecks/></div>
+    <div hidden={section !== 'Inbox reviews'}>
+      {stats.reviewed ? <section className="inbox-stats">
+        <h2>{stats.reviewed} {stats.reviewed === 1 ? 'ticket reviewed' : 'tickets reviewed'}</h2>
+        <div className="pair-results">
+          <div><small>Used unchanged</small><b>{stats.unchanged} / {stats.offered}</b></div>
+          <div><small>Edited</small><b>{stats.edited}</b></div>
+          <div><small>Cross-agent</small><b>{stats.crossAgent}</b></div>
+          <div><small>Cross-language</small><b>{stats.crossLanguage}</b></div>
+        </div>
+        <p className="fine">Your local approvals only. Reuse counts unchanged fixes.</p>
+      </section> : <p className="empty-run">Review a reply in the <a className="insight-link" href="#inbox">inbox</a> to see your results.</p>}
+    </div>
   </div></main>
 }

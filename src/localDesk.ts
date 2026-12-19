@@ -6,6 +6,7 @@ import { fingerprint, type ApprovalStore } from './registry.ts'
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const publicationsKey = 'solve-once:publications:v1'
 const approvalsKey = 'solve-once:approvals:v1'
+const revocationsKey = 'solve-once:revocations:v1'
 const byteLimit = 256 * 1024
 const entryLimit = 128
 const encoder = new TextEncoder()
@@ -25,6 +26,7 @@ function recordIssue(text: unknown): string {
     id: value.id, sourceId: value.sourceId, articleId: value.issue, agent: value.sourceAgent,
     language: value.language, fix: value.fix, reviewedAt: value.reviewedAt, expiresAt: value.expiresAt,
     ...(value.lesson !== undefined ? { lesson: value.lesson } : {}),
+    ...(value.translations !== undefined ? { translations: value.translations } : {}),
   }
   // Expired records remain searchable history. Validate at their review time;
   // the assistant still checks current expiry and authorization before reuse.
@@ -77,21 +79,54 @@ export function localDesk(storage?: StoragePort): {
       return entries
     } catch { blocked = true; throw unavailable() }
   }
+  function revocations(): Map<string, Set<string>> {
+    try {
+      const values = read(revocationsKey)
+      if (!Array.isArray(values) || values.length > 2048) throw unavailable()
+      const entries = new Map<string, Set<string>>()
+      for (const entry of values) {
+        if (!Array.isArray(entry) || entry.length !== 2 || !issueName(entry[0]) ||
+            typeof entry[1] !== 'string' || !/^[a-f0-9]{64}$/.test(entry[1])) throw unavailable()
+        const digests = entries.get(entry[0]) ?? new Set<string>()
+        if (digests.has(entry[1])) throw unavailable()
+        digests.add(entry[1])
+        entries.set(entry[0], digests)
+      }
+      return entries
+    } catch { blocked = true; throw unavailable() }
+  }
+  function revoke(issue: string, digest: string) {
+    const values = revocations()
+    const digests = values.get(issue) ?? new Set<string>()
+    digests.add(digest)
+    values.set(issue, digests)
+    const entries = [...values].flatMap(([name, items]) => [...items].map(item => [name, item]))
+    if (entries.length > 2048) throw unavailable()
+    write(revocationsKey, entries)
+  }
   const approvals: ApprovalStore = {
     async read(issue) {
       if (!issueName(issue)) throw unavailable()
-      return registry().get(issue)
+      const digest = registry().get(issue)
+      return digest && !revocations().get(issue)?.has(digest) ? digest : undefined
+    },
+    async isRevoked(issue, digest) {
+      if (!issueName(issue) || !/^[a-f0-9]{64}$/.test(digest)) throw unavailable()
+      return revocations().get(issue)?.has(digest) ?? false
     },
     async withdraw(issue, digest) {
       if (!issueName(issue) || !/^[a-f0-9]{64}$/.test(digest)) throw unavailable()
       const current = registry()
-      if (current.get(issue) !== digest) return
-      current.delete(issue)
+      revoke(issue, digest)
+      if (current.get(issue) === digest) current.delete(issue)
       write(approvalsKey, [...current])
     },
     async write(issue, digest) {
       if (!issueName(issue) || (digest !== undefined && (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)))) throw unavailable()
       const current = registry()
+      if (digest !== undefined && revocations().get(issue)?.has(digest)) throw unavailable()
+      const previous = current.get(issue)
+      if (previous && previous !== digest) revoke(issue, previous)
       if (digest === undefined) current.delete(issue)
       else current.set(issue, digest)
       if (current.size > entryLimit) throw unavailable()
@@ -103,6 +138,7 @@ export function localDesk(storage?: StoragePort): {
     async connect() {
       records()
       registry()
+      revocations()
       let closed = false
       const ensureOpen = () => { if (closed || blocked) throw unavailable() }
       return {
@@ -128,14 +164,16 @@ export function localDesk(storage?: StoragePort): {
       // Consult one current snapshot after hashing. A withdrawal during hashing
       // must not leave a formerly authorized record in the returned set.
       const authorized = registry()
-      return new Set(checked.filter(record => authorized.get(record.issue) === record.digest).map(record => record.text))
+      const revoked = revocations()
+      return new Set(checked.filter(record => authorized.get(record.issue) === record.digest && !revoked.get(record.issue)?.has(record.digest)).map(record => record.text))
     },
     reset() {
       try {
         if (storage) {
           storage.removeItem(publicationsKey)
           storage.removeItem(approvalsKey)
-        } else { memory.delete(publicationsKey); memory.delete(approvalsKey) }
+          storage.removeItem(revocationsKey)
+        } else { memory.delete(publicationsKey); memory.delete(approvalsKey); memory.delete(revocationsKey) }
         blocked = false
       } catch { blocked = true; throw unavailable() }
     },

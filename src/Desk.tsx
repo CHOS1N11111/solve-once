@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Check,
   CircleCheck, CircleDashed, Clock3, Copy, FileText, History, Layers3, ListFilter, Mail, PanelRight,
@@ -13,10 +13,12 @@ import { DraftCheck, DraftEvidence, PublishFix, useAssistant } from './Assistant
 import { draftAction, type DraftResult } from './assist.ts'
 import { lessonMatches, type Lesson } from './learning.ts'
 import { TeachFix } from './TeachFix.tsx'
+import { FixPreview, RelatedTickets } from './FixPreview.tsx'
+import { reuseOpportunities } from './opportunities.ts'
 
 type ReviewSettings = { lifetimeDays: number; shareDefault: boolean }
 type DeskProps = Actions & ReviewSettings & { ticket: Ticket; create: () => void }
-type TicketProps = Actions & ReviewSettings & { ticket: Ticket; decision: Decision }
+type TicketProps = Actions & ReviewSettings & { ticket: Ticket; decision: Decision; matches: Ticket[] }
 type Filter = 'All tickets' | 'High priority' | 'Needs specialist' | 'Memory matches'
 
 export function Desk({ state, update, openTicket, ticket, create, lifetimeDays, shareDefault }: DeskProps) {
@@ -31,7 +33,11 @@ export function Desk({ state, update, openTicket, ticket, create, lifetimeDays, 
   const [closed, setClosed] = useState(resolved)
   const decision = ticketDecision(state, ticket)
   const count = Object.keys(state.resolved).length
-  const props = { state, update, openTicket: select, ticket, decision, lifetimeDays, shareDefault }
+  const opportunities = useMemo(() => reuseOpportunities(state), [state])
+  const eligible = useMemo(() => new Set([...opportunities.values()].flat().map(t => t.id)), [opportunities])
+  const sourceId = state.resolved[ticket.id]?.createdId ?? decision.memory?.id
+  const matches = (opportunities.get(sourceId ?? '') ?? []).filter(t => t.id !== ticket.id)
+  const props = { state, update, openTicket: select, ticket, decision, lifetimeDays, shareDefault, matches }
 
   useEffect(() => {
     setClosed(resolved)
@@ -66,7 +72,7 @@ export function Desk({ state, update, openTicket, ticket, create, lifetimeDays, 
     if (Boolean(state.resolved[t.id]) !== closed) return false
     if (filter === 'High priority' && t.priority !== 'High') return false
     if (filter === 'Needs specialist' && !state.escalations[t.id]) return false
-    if (filter === 'Memory matches' && !ticketDecision(state, t).memory) return false
+    if (filter === 'Memory matches' && !(closed ? state.resolved[t.id]?.reused : eligible.has(t.id))) return false
     return [t.subject, t.name, t.company, t.category, '#' + t.id, t.message, t.agent]
       .some(value => value.toLowerCase().includes(query.trim().toLowerCase()))
   })
@@ -92,7 +98,7 @@ export function Desk({ state, update, openTicket, ticket, create, lifetimeDays, 
               {filters.map(f => <button key={f} className="row between" onClick={() => {
                 setFilter(f)
                 setShowFilters(false)
-              }}>{f}{filter === f && <Check size={16}/>}</button>)}
+              }}>{f}{f === 'Memory matches' && !closed && <span>{eligible.size}</span>}{filter === f && <Check size={16}/>}</button>)}
             </div>
           </>}
         </div>
@@ -183,7 +189,7 @@ const holds = {
   ambiguous: ['Multiple issues', 'Several issues matched. Ask a specialist to review the ticket.'],
 }
 
-function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shareDefault }: TicketProps) {
+function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shareDefault, matches }: TicketProps) {
   const { article, memory, fix, blocked, language, review } = decision
   const { connection, busy, run } = useAssistant()
   const [lesson, setLesson] = useState<Lesson>()
@@ -208,10 +214,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
   const share = Boolean(lesson) || (changing && (choice ?? (tailored && memory ? false : shareDefault)))
   const separateSteps = tailored && share
   const incompleteSteps = separateSteps && (!steps.trim() || Boolean(memory && steps.trim() === fix))
-  const next = done && [...state.extra, ...tickets].find(t => {
-    if (state.resolved[t.id] || !article || ticket.agent === t.agent) return false
-    return investigate(t, state.memories).article?.id === article.id
-  })
+  const next = done && (matches.find(t => ticket.agent !== t.agent) ?? matches[0])
   const approved = done?.createdId ? state.memories.find(m => m.id === done.createdId) : undefined
   const status = approved && memoryStatus(approved)
   async function approve() {
@@ -287,6 +290,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
           if (example) setBody(example)
           setError('')
         }}/>}
+        {!done && lesson && <FixPreview ticket={ticket} state={state} draft={body} lesson={lesson}/>}
         {!done && checked?.independent && <small className="private-reuse">This approval records the reply only. The published fix stays unchanged.</small>}
         {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
           {memory ? 'Submit a revision for comparison' : tailored ? 'Save reusable steps to shared memory' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}
@@ -334,7 +338,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
   </>
 }
 
-function Context({ state, ticket, openTicket, decision }: TicketProps) {
+function Context({ state, ticket, openTicket, decision, matches }: TicketProps) {
   const { memory, article, language, reason, review } = decision
   const done = state.resolved[ticket.id]
   const saved = done?.createdId ? state.memories.find(item => item.id === done.createdId) : undefined
@@ -384,6 +388,7 @@ function Context({ state, ticket, openTicket, decision }: TicketProps) {
         <ArrowUpRight size={14}/>
       </a>}
     </section>
+    {done && matches.length > 1 && <RelatedTickets matches={matches} openTicket={openTicket}/>}
     {article && <details className="knowledge">
       <summary className="row"><BookOpen size={17}/><span>{article.category === 'Specialist' ? 'Matching conditions' : 'Knowledge base'}</span><span className="number">1</span><ChevronDown size={15}/></summary>
       <div><b>{article.title}</b><p>{article.excerpt}</p><small>{article.category === 'Specialist' ? 'Specialist review' : 'Orbit help center · ' + article.category}</small></div>

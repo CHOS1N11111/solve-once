@@ -137,7 +137,8 @@ export function inboxStats(state: Workspace) {
     const source = reply.usedId ? sources.get(reply.usedId) : undefined
     const author = source?.agent ?? reply.check?.sourceAgent
     if (author && agents.has(id) && agents.get(id) !== author) totals.crossAgent++
-    if (source && reply.language !== source.language) totals.crossLanguage++
+    const original = source?.language ?? reply.check?.sourceLanguage
+    if (original && reply.language !== original) totals.crossLanguage++
   }
   return totals
 }

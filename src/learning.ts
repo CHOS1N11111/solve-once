@@ -1,4 +1,5 @@
 import type { Article } from './data.ts'
+import { deniedTerm } from './negation.ts'
 
 // A reviewer defines the scope of a new issue. Every condition must match.
 // Alternatives within one condition are separated by a vertical bar.
@@ -36,25 +37,27 @@ export function lessonId(lesson: Lesson) {
   return 'lesson:' + JSON.stringify(lesson.conditions.map(group => words(group).sort()).sort())
 }
 
-export function lessonMatches(lesson: Lesson, text: string) {
-  if (!validLesson(lesson)) return false
+export function lessonEvidence(lesson: Lesson, text: string): { matched: boolean; missing: string[]; denied: string[]; excluded: string[] } {
+  if (!validLesson(lesson)) return { matched: false, missing: [], denied: [], excluded: [] }
   const haystack = ' ' + normalize(text) + ' '
   const token = (term: string) => /\p{Script=Han}/u.test(term) ? term : ' ' + term + ' '
   const matches = (term: string) => haystack.includes(token(term))
-  // A denied prerequisite is unsafe even when the subject also suggests it.
-  // Match whole alternatives so an explicit condition like "not arriving" works.
-  const denied = (term: string) => {
-    const needle = token(term)
-    for (let pos = haystack.indexOf(needle); pos !== -1; pos = haystack.indexOf(needle, pos + 1)) {
-      const before = haystack.slice(Math.max(0, pos - 32), pos).trimEnd()
-      if (/(?:^| )(?:no|not|never|without|didn t|doesn t|isn t|haven t|hasn t|sin|nunca)(?: a| any| the)?$|(?:\u6ca1\u6709|\u5e76\u672a|\u672a\u66fe|\u4ece\u672a|\u4e0d\u662f)$/u.test(before)) return true
-    }
-    return false
-  }
-  return lesson.conditions.every(group => {
+  const missing: string[] = []
+  const denied: string[] = []
+  for (const group of lesson.conditions) {
     const terms = words(group)
-    return terms.some(matches) && !terms.some(denied)
-  }) && !lesson.exclusions.some(group => words(group).some(matches))
+    if (!terms.some(matches)) missing.push(group)
+    // A denied prerequisite is unsafe even when another mention is positive.
+    // Match whole alternatives so an explicit condition like "not arriving" works.
+    if (terms.some(term => deniedTerm(text, term))) denied.push(group)
+  }
+  // Exclusions remain conservative, including explicitly denied exclusions.
+  const excluded = lesson.exclusions.filter(group => words(group).some(matches))
+  return { matched: !missing.length && !denied.length && !excluded.length, missing, denied, excluded }
+}
+
+export function lessonMatches(lesson: Lesson, text: string) {
+  return lessonEvidence(lesson, text).matched
 }
 
 export function lessonArticle(lesson: Lesson): Article {

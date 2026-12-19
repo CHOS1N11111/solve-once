@@ -183,6 +183,38 @@ export function approveTranslation(state: Workspace, id: string, language: Langu
   return { ...state, memories: [replacement, ...revise(state, id, { archived: true }).memories] }
 }
 
+// Scope reviews keep the procedure and its original review deadline intact.
+export function reviseExclusions(state: Workspace, id: string, exclusions: string[], now = Date.now()): Workspace {
+  const original = current(state, id, ['active'], now)
+  if (!original.lesson || !validLesson(original.lesson) || lessonId(original.lesson) !== original.articleId) {
+    throw new Error('Only a taught specialist fix can have its exclusions reviewed.')
+  }
+  const related = state.memories.filter(memory => memory.articleId === original.articleId)
+  if (related[0].id !== id || related.some(memory => memory.id !== id && !memory.archived)) {
+    throw new Error('Review the current version instead.')
+  }
+  if (!Number.isSafeInteger(now) || now < original.reviewedAt) throw new Error('Provide a valid review time.')
+  if (!Array.isArray(exclusions) || exclusions.some(row => typeof row !== 'string' || /[\r\n\0]/.test(row))) {
+    throw new Error('Provide one exclusion per line.')
+  }
+  const cleaned = exclusions.map(row => row.trim().replace(/\s+/g, ' ')).filter(Boolean)
+  const lesson = { ...structuredClone(original.lesson), exclusions: cleaned }
+  if (!validLesson(lesson)) throw new Error('Provide up to five valid, distinct exclusions without repeating a required condition.')
+  const signature = (rows: string[]) => JSON.stringify(rows.map(row => row.split('|').map(term =>
+    term.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(),
+  ).sort()).sort())
+  if (signature(cleaned) === signature(original.lesson.exclusions)) throw new Error('Change the exclusions before approving a scope revision.')
+  const source = state.extra.find(ticket => ticket.id === original.sourceId) ?? tickets.find(ticket => ticket.id === original.sourceId)
+  if (!source) throw new Error('The source ticket is unavailable. Restore it before reviewing the scope.')
+  if (!lessonMatches(lesson, issueText(source))) throw new Error('The source ticket must remain within the approved scope.')
+  checkCorrection(state, original.articleId, original.fix, original.translations)
+  const replacement: Memory = {
+    ...original, id: 'revision-' + (state.memories.length + 1), lesson,
+    translations: { ...original.translations }, reviewedAt: now, reviewedBy: 'alex', replaces: id,
+  }
+  return { ...state, memories: [replacement, ...revise(state, id, { archived: true }).memories] }
+}
+
 // Revalidate an expired fix, replace a withdrawn one or approve a correction.
 // Published replies retain their original memory IDs and text.
 export function reviseMemory(state: Workspace, id: string, text: string, options: Review = {}): Workspace {

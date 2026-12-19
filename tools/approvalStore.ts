@@ -29,6 +29,7 @@ async function serial<T>(path: string, operation: () => Promise<T>): Promise<T> 
 type FileApprovalStore = ApprovalStore & {
   preflight(): Promise<void>;
   withdraw(issue: string, digest: string): Promise<void>;
+  isRevoked(issue: string, digest: string): Promise<boolean>;
 };
 
 export function fileApprovalStore(directory: string, datapackId: string): FileApprovalStore {
@@ -61,30 +62,74 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
     if (typeof issue !== 'string' || !issue.trim()) throw unavailable();
     return join(scope, hash(issue));
   }
-  async function readDigest(target: string): Promise<string | undefined> {
+  async function readContent(target: string, maximum: number): Promise<string | undefined> {
     let info;
     try { info = await lstat(target); }
     catch (error) { if (missing(error)) return undefined; throw error; }
-    if (info.isSymbolicLink() || !info.isFile() || info.size !== 64) throw unavailable();
+    if (info.isSymbolicLink() || !info.isFile() || info.size < 1 || info.size > maximum) throw unavailable();
     privateMode(info.mode);
     const file = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       const opened = await file.stat();
-      if (!opened.isFile() || opened.size !== 64 || opened.dev !== info.dev || opened.ino !== info.ino) throw unavailable();
-      const digest = await file.readFile({ encoding: 'utf8' });
-      if (!validDigest.test(digest)) throw unavailable();
-      return digest;
+      if (!opened.isFile() || opened.size !== info.size || opened.dev !== info.dev || opened.ino !== info.ino) throw unavailable();
+      return await file.readFile({ encoding: 'utf8' });
     } finally { await file.close(); }
+  }
+  async function readDigest(target: string): Promise<string | undefined> {
+    const digest = await readContent(target, 64);
+    if (digest !== undefined && !validDigest.test(digest)) throw unavailable();
+    return digest;
+  }
+  async function revokedDigests(target: string): Promise<Set<string>> {
+    const content = await readContent(target + '.revoked', 2048 * 65);
+    if (content === undefined) return new Set();
+    const digests = content.split('\n');
+    if (digests.length > 2048 || digests.some(value => !validDigest.test(value)) || new Set(digests).size !== digests.length) throw unavailable();
+    return new Set(digests);
   }
   async function remove(target: string) {
     try { await unlink(target); }
     catch (error) { if (!missing(error)) throw error; }
   }
+  async function replace(target: string, content: string) {
+    const temporary = target + '.' + randomUUID() + '.tmp';
+    let created = false;
+    try {
+      const file = await open(temporary, 'wx', 0o600);
+      created = true;
+      try {
+        await file.writeFile(content, { encoding: 'utf8' });
+        await file.sync();
+      } finally { await file.close(); }
+      await rename(temporary, target);
+    } finally {
+      if (created) await remove(temporary);
+    }
+  }
+  async function revoke(target: string, digest: string) {
+    const digests = await revokedDigests(target);
+    if (digests.has(digest)) return;
+    digests.add(digest);
+    if (digests.size > 2048) throw unavailable();
+    await replace(target + '.revoked', [...digests].join('\n'));
+  }
   return {
     async read(issue) {
       try {
         const target = pathFor(issue);
-        return await serial(target, async () => await directoryReady(false) ? readDigest(target) : undefined);
+        return await serial(target, async () => {
+          if (!await directoryReady(false)) return undefined;
+          const digest = await readDigest(target);
+          const revoked = await revokedDigests(target);
+          return digest && !revoked.has(digest) ? digest : undefined;
+        });
+      } catch { throw unavailable(); }
+    },
+    async isRevoked(issue, digest) {
+      try {
+        const target = pathFor(issue);
+        if (typeof digest !== 'string' || !validDigest.test(digest)) throw unavailable();
+        return await serial(target, async () => await directoryReady(false) && (await revokedDigests(target)).has(digest));
       } catch { throw unavailable(); }
     },
     async write(issue, digest) {
@@ -93,24 +138,18 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
         if (digest !== undefined && (typeof digest !== 'string' || !validDigest.test(digest))) throw unavailable();
         await serial(target, async () => {
           if (digest === undefined) {
-            if (await directoryReady(false)) await remove(target);
+            if (await directoryReady(false)) {
+              const previous = await readDigest(target);
+              if (previous) await revoke(target, previous);
+              await remove(target);
+            }
             return;
           }
           await directoryReady(true);
-          const temporary = join(scope, hash(issue) + '.' + randomUUID() + '.tmp');
-          let created = false;
-          try {
-            const file = await open(temporary, 'wx', 0o600);
-            created = true;
-            try {
-              await file.writeFile(digest, { encoding: 'utf8' });
-              await file.sync();
-            } finally { await file.close(); }
-            await rename(temporary, target);
-          } finally {
-            // A failed exclusive create never grants ownership of an existing path.
-            if (created) await remove(temporary);
-          }
+          if ((await revokedDigests(target)).has(digest)) throw unavailable();
+          const previous = await readDigest(target);
+          if (previous && previous !== digest) await revoke(target, previous);
+          await replace(target, digest);
         });
       } catch { throw unavailable(); }
     },
@@ -119,7 +158,10 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
         const target = pathFor(issue);
         if (typeof digest !== 'string' || !validDigest.test(digest)) throw unavailable();
         await serial(target, async () => {
-          if (await directoryReady(false) && await readDigest(target) === digest) await remove(target);
+          await directoryReady(true);
+          const current = await readDigest(target);
+          await revoke(target, digest);
+          if (current === digest) await remove(target);
         });
       } catch { throw unavailable(); }
     },
@@ -133,6 +175,9 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
           if (validDigest.test(name)) {
             const target = join(scope, name);
             await serial(target, () => readDigest(target));
+          } else if (/^[a-f0-9]{64}\.revoked$/.test(name)) {
+            const target = join(scope, name.slice(0, -8));
+            await serial(target, () => revokedDigests(target));
           }
         }
         const source = join(scope, '.preflight-' + randomUUID() + '.tmp');

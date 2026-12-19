@@ -6,7 +6,7 @@ import { articles, tickets } from '../src/data.ts'
 import { fingerprint } from '../src/registry.ts'
 import { day, emptyWorkspace, investigate, resolveTicket } from '../src/workspace.ts'
 
-const keys = ['solve-once:publications:v1', 'solve-once:approvals:v1']
+const keys = ['solve-once:publications:v1', 'solve-once:approvals:v1', 'solve-once:revocations:v1']
 const now = Date.now()
 const first = tickets.find(ticket => ticket.id === '1024')!
 const repeat = tickets.find(ticket => ticket.id === '1048')!
@@ -133,6 +133,8 @@ test('corrupt indexes or fingerprints fail closed with sanitized errors until re
     [keys[1], '{}'], [keys[1], JSON.stringify([[articles[0].id, 'invalid']])],
     [keys[1], JSON.stringify([[articles[0].id, '0'.repeat(64)], [articles[0].id, '1'.repeat(64)]])],
     [keys[1], JSON.stringify([['', '0'.repeat(64)]])],
+    [keys[2], '{}'], [keys[2], JSON.stringify([[articles[0].id, 'invalid']])],
+    [keys[2], JSON.stringify([[articles[0].id, '0'.repeat(64)], [articles[0].id, '0'.repeat(64)]])],
   ]
   for (const [key, raw] of badValues) {
     const storage = new FakeStorage()
@@ -196,4 +198,32 @@ test('bounded persistence rejects oversized records, indexes, registries and inv
     storage.values.set(keys[0], raw)
     await assert.rejects(localDesk(storage).publications())
   }
+})
+
+test('withdrawn and superseded browser approvals cannot be restored by another desk or a reload', async () => {
+  const storage = new FakeStorage()
+  const desk = localDesk(storage)
+  const issue = articles[0].id
+  const old = '0'.repeat(64)
+  const next = '1'.repeat(64)
+  await desk.approvals.write(issue, old)
+  await desk.approvals.write(issue, next)
+  const reloaded = localDesk(storage)
+  assert.equal(await reloaded.approvals.isRevoked!(issue, old), true)
+  await assert.rejects(reloaded.approvals.write(issue, old))
+  assert.equal(await desk.approvals.read(issue), next)
+  await desk.approvals.withdraw!(issue, old)
+  assert.equal(await reloaded.approvals.read(issue), next)
+  await reloaded.approvals.withdraw!(issue, next)
+  await assert.rejects(localDesk(storage).approvals.write(issue, next))
+  assert.equal(await localDesk(storage).approvals.read(issue), undefined)
+  await desk.approvals.write('other-issue', old)
+  assert.equal(await desk.approvals.read('other-issue'), old)
+  // A stale approval key cannot override the separate withdrawal history.
+  storage.values.set(keys[1], JSON.stringify([[issue, old]]))
+  assert.equal(await localDesk(storage).approvals.read(issue), undefined)
+  desk.reset()
+  assert.equal(await localDesk(storage).approvals.isRevoked!(issue, old), false)
+  await desk.approvals.write(issue, old)
+  assert.equal(await desk.approvals.read(issue), old)
 })

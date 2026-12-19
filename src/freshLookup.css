@@ -31,8 +31,6 @@
 .fl-submit { display: flex; align-items: center; flex-wrap: wrap; gap: 11px; margin-top: 22px }
 .fl-submit .primary { font-size: 12px }
 .fl-submit small { font-size: 10px }
-.fl-isolation { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid #f0f1f6; padding-top: 15px; margin-top: 19px; font-size: 10.5px; color: #818899; line-height: 1.6 }
-.fl-isolation svg { margin-top: 2px }
 .fl-right { display: grid; gap: 14px; min-width: 0 }
 .fl-result { padding: 22px 22px 0; overflow: hidden }
 .fl-result .status { font-size: 10px; padding: 4px 6px }
@@ -95,3 +93,5 @@
   .fl-provenance { gap: 7px }
   .fl-connection { padding: 16px }
 }
+
+.fl-language { margin-left: auto; font: inherit; font-size: 12px; color: var(--purple); border: 1px solid var(--line); background: white; border-radius: 6px; padding: 4px 6px }

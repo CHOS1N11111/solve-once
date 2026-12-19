@@ -5,6 +5,8 @@
 .rs-title h2 { font-size: 14px; letter-spacing: -.02em }
 .rs-title p { font-size: 11px; color: #7a7487; margin-top: 5px; line-height: 1.5 }
 .rs-run.secondary { min-height: 32px; font-size: 11px; padding-inline: 11px; flex: none; gap: 6px }
+.rs-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px }
+.rs-provenance { color: #7b7088; font-size: 10px; margin-top: 9px; line-height: 1.6 }
 .rs-announcement { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .rs-error { color: #a2553e; background: #fff6ed; margin: 0 20px 17px; font-size: 12px; padding: 10px 12px; border-radius: 7px }
 .rs-results { border-top: 1px solid #eeeaf5 }
@@ -62,7 +64,8 @@
   .rs-title h2 { font-size: 13px }
   .rs-title p { font-size: 10px }
   .rs-icon { width: 30px; height: 30px }
-  .rs-run.secondary { margin-left: 39px; font-size: 10px; min-height: 29px }
+  .rs-actions { margin-left: 39px; justify-content: flex-start }
+  .rs-run.secondary { font-size: 10px; min-height: 29px }
   .rs-results > summary { padding-inline: 15px; gap: 8px }
   .rs-results > summary > .row { font-size: 9px }
   .rs-collapse-label { font-size: 9px }

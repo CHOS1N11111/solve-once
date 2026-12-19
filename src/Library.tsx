@@ -1,19 +1,22 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Archive, ArrowUpRight, CalendarClock, Check, ChevronRight, Languages, Pencil, Search, ShieldAlert } from 'lucide-react'
 import type { Actions } from './main.tsx'
-import { articles } from './data.ts'
+import { articles, type Ticket } from './data.ts'
 import { languageNames, type Language } from './languages.ts'
 import {
   approveTranslation, archiveMemory, expireMemory, languages, localized, markIncorrect, memoryStatus,
-  rejectConflict, resolveConflict, reuseCount, reviseMemory, type Memory, type Workspace,
+  rejectConflict, resolveConflict, reuseCount, reviseExclusions, reviseMemory, type Memory, type Workspace,
 } from './workspace.ts'
 import { Bot, Dialog } from './ui.tsx'
 import { PublishFix } from './Assistant.tsx'
+import { FixPreview, RelatedTickets } from './FixPreview.tsx'
+import { reuseOpportunities } from './opportunities.ts'
 import './memory.css'
 
 type LibraryProps = Actions & { lifetimeDays: number; memoryId?: string }
 type ReviewProps = LibraryProps & {
   memory: Memory
+  matches: Ticket[]
   close: () => void
   finish: (next: Workspace, message: string, tab: Tab) => Promise<void>
 }
@@ -34,6 +37,7 @@ function group(state: Workspace, memory: Memory): Tab {
 export function Library(props: LibraryProps) {
   const { state, update, openTicket, memoryId } = props
   const selected = state.memories.find(m => m.id === memoryId)
+  const opportunities = useMemo(() => reuseOpportunities(state), [state])
   const [tab, setTab] = useState<Tab>(() => selected ? group(state, selected) : 'Active')
   const [query, setQuery] = useState('')
   const term = query.trim().toLowerCase()
@@ -63,7 +67,6 @@ export function Library(props: LibraryProps) {
 
   return <main className="page"><div className="page-inner">
     <div className="page-intro"><h1>Shared memory</h1>
-      <p>Trace a fix to its source, review translations and decide what agents can reuse.</p>
     </div>
     <div className="row between library-bar">
       <div className="tabs row" aria-label="Memory status">
@@ -79,6 +82,7 @@ export function Library(props: LibraryProps) {
     <div className="memory-grid">{shown.map(memory => {
       const status = memoryStatus(memory)
       const uses = reuseCount(state, memory)
+      const matches = opportunities.get(memory.id)
       const conflict = status === 'conflict'
       return <article className="memory-card" key={memory.id}>
         <div className="row between">
@@ -100,7 +104,9 @@ export function Library(props: LibraryProps) {
         </div>
         <footer className="row between">
           <button className="text-button" onClick={() => openTicket(memory.sourceId)}>#{memory.sourceId}<ArrowUpRight size={14}/></button>
-          {!conflict && <small>{uses} {uses === 1 ? 'reuse' : 'reuses'}</small>}
+          {matches?.length ? <button className="text-button row pending-match" onClick={() => openTicket(matches[0].id)}
+            title={'Open #' + matches[0].id + ' · ' + matches[0].subject}>{matches.length} open<ArrowUpRight size={13}/></button>
+            : !conflict && <small>{uses} {uses === 1 ? 'reuse' : 'reuses'}</small>}
           <a className="text-button" href={'#memory/' + memory.id}>{conflict ? 'Compare fixes' : tab === 'History' ? 'View details' : 'Review fix'}<ChevronRight size={14}/></a>
         </footer>
       </article>
@@ -108,7 +114,7 @@ export function Library(props: LibraryProps) {
     {!shown.length && <div className="empty" role="status">
       {term ? 'No fixes match your search.' : tab === 'History' ? 'No earlier versions.' : tab === 'Needs review' ? 'No fixes need review.' : 'No active fixes.'}
     </div>}
-    {selected && <Review key={selected.id + memoryStatus(selected)} {...props} memory={selected} close={close} finish={finish}/>}
+    {selected && <Review key={selected.id + memoryStatus(selected)} {...props} memory={selected} matches={opportunities.get(selected.id) ?? []} close={close} finish={finish}/>}
   </div></main>
 }
 
@@ -130,10 +136,10 @@ function LessonDetails({ memory }: { memory: Memory }) {
 
 const modes = {
   view: 'Review fix', edit: 'Review a revision', withdraw: 'Mark incorrect', retire: 'Retire fix',
-  expire: 'Expire now', translate: 'Approve translation', compare: 'Compare fixes',
+  expire: 'Expire now', translate: 'Approve translation', compare: 'Compare fixes', scope: 'Edit exclusions',
 }
 
-function Review({ state, memory, lifetimeDays, close, finish, openTicket }: ReviewProps) {
+function Review({ state, memory, lifetimeDays, close, finish, openTicket, matches }: ReviewProps) {
   const status = memoryStatus(memory)
   const history = group(state, memory) === 'History'
   const [mode, setMode] = useState<keyof typeof modes>(status === 'conflict' ? 'compare' : 'view')
@@ -142,6 +148,15 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
   const [winningId, setWinningId] = useState('')
   const rejectAll = mode === 'compare' && winningId === 'none'
   const [error, setError] = useState('')
+  const preview = useMemo(() => {
+    if (mode !== 'scope') return
+    try {
+      const proposed = reviseExclusions(state, memory.id, text.split('\n'))
+      return { proposed, count: reuseOpportunities(proposed).get(proposed.memories[0].id)?.length ?? 0 }
+    } catch (cause) {
+      return { error: cause instanceof Error ? cause.message : 'Review these exclusions.' }
+    }
+  }, [mode, text, state, memory.id])
   const expired = status === 'expired'
   const missing = languages.filter(l => !localized(memory, l))
   const translatable = languages.filter(l => l !== memory.language)
@@ -153,7 +168,8 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
     setMode(next)
     setError('')
     const target = next === 'translate' ? lang !== memory.language ? lang : translatable.find(l => missing.includes(l)) ?? translatable[0] : memory.language
-    setText(next === 'edit' ? memory.fix : next === 'translate' ? localized(memory, target) : '')
+    setText(next === 'edit' ? memory.fix : next === 'translate' ? localized(memory, target)
+      : next === 'scope' ? memory.lesson?.exclusions.join('\n') ?? '' : '')
     setLang(target)
   }
   const [saving, setSaving] = useState(false)
@@ -163,6 +179,7 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
     const id = memory.id
     try {
       switch (mode) {
+        case 'scope': return await finish(reviseExclusions(state, id, text.split('\n')), 'Exclusions updated', 'Active')
         case 'edit': return await finish(reviseMemory(state, id, text, { lifetimeDays }), changed ? 'Correction approved' : 'Fix revalidated', 'Active')
         case 'translate': return await finish(approveTranslation(state, id, lang, text), replacingTranslation ? 'Translation corrected' : 'Translation approved', 'Active')
         case 'withdraw': return await finish(markIncorrect(state, id, text), 'Incorrect fix withdrawn', 'Needs review')
@@ -175,7 +192,7 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to apply this change.') }
     finally { setSaving(false) }
   }
-  const disabled = saving || ((editing || rejectAll) && !text.trim()) || (mode === 'edit' && !expired && !changed)
+  const disabled = saving || (mode === 'scope' && !preview?.proposed) || ((editing || rejectAll) && !text.trim()) || (mode === 'edit' && !expired && !changed)
     || (mode === 'translate' && text.trim() === previousTranslation) || (mode === 'compare' && !winningId)
   return <Dialog title={history ? 'Version history' : replacingTranslation ? 'Correct translation' : modes[mode]} close={close}>
     <section className="memory-review">
@@ -205,18 +222,23 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
           <small>{labels[status]} · {date(memory.reviewedAt)}</small>
         </div>
         {memory.note && <p className="caution">{memory.note}</p>}
-        {memory.lesson && <LessonDetails memory={memory}/>}
+        {memory.lesson && mode !== 'scope' && <LessonDetails memory={memory}/>}
         {mode === 'view' && <div className="row variant-tabs">{available(memory).map(l =>
           <button key={l} aria-pressed={lang === l} onClick={() => setLang(l)}>{languageNames[l]}</button>)}</div>}
-        {mode !== 'edit' && <p className="review-copy" lang={mode === 'view' ? lang : memory.language}>
+        {mode !== 'edit' && mode !== 'scope' && <p className="review-copy" lang={mode === 'view' ? lang : memory.language}>
           {mode === 'view' ? localized(memory, lang) : memory.fix}</p>}
         {mode === 'view' && <>
           {history ? <p>Kept for past replies. Agents cannot reuse this version.</p> : <>
             {status === 'active' && <small className="row"><CalendarClock size={15}/>Expires {date(memory.expiresAt)}</small>}
-            {status === 'active' && <PublishFix memory={memory}/>}
+            {status === 'active' && <>
+              <PublishFix memory={memory}/>
+              <FixPreview memory={memory} state={state}/>
+              <RelatedTickets matches={matches} openTicket={openTicket}/>
+            </>}
             {expired && <p>Reuse stopped on {date(memory.expiresAt)}. Review the steps to renew this fix.</p>}
             {status === 'incorrect' && <p>All versions of this text are blocked. Supply a correction to resume reuse.</p>}
             <div className="review-tools">
+              {memory.lesson && status === 'active' && <button className="secondary" onClick={() => change('scope')}>Edit exclusions</button>}
               <button className="secondary" onClick={() => change('edit')}><Pencil size={15}/>{expired ? 'Revalidate fix' : 'Correct fix'}</button>
               {status === 'active' && <button className="secondary" onClick={() => change('translate')}><Languages size={16}/>{missing.length ? 'Add or edit translations' : 'Edit translations'}</button>}
               {status !== 'incorrect' && <>
@@ -226,6 +248,16 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
               </>}
             </div>
           </>}
+        </>}
+        {mode === 'scope' && <>
+          <label>Exclude when present
+            <textarea rows={3} placeholder="One condition per line" maxLength={504} value={text}
+              onChange={event => { setText(event.target.value); setError('') }}/>
+          </label>
+          {preview?.proposed ? <>
+            <p>Matching open tickets · {matches.length} → {preview.count}</p>
+            <FixPreview state={preview.proposed} memory={preview.proposed.memories[0]}/>
+          </> : text.trim() !== memory.lesson?.exclusions.join('\n') && <p className="caution">{preview?.error}</p>}
         </>}
         {mode === 'withdraw' && <p>Withdraw this fix and every translation immediately. Already approved replies will stay on record.</p>}
         {mode === 'expire' && <p>Stop reuse in all languages until a reviewer revalidates or corrects this fix.</p>}
@@ -250,7 +282,7 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket }: Revi
       {mode !== 'view' && <div className="modal-actions">
         <button className="secondary" disabled={saving} onClick={() => mode === 'compare' ? close() : change('view')}>Cancel</button>
         <button disabled={disabled} onClick={save} className={rejectAll || mode === 'withdraw' || mode === 'retire' ? 'danger' : 'primary'}>
-          {mode === 'compare' && !rejectAll && <Check size={15}/>}{rejectAll ? 'Withdraw all' : mode === 'compare' ? 'Approve selection' :
+          {mode === 'compare' && !rejectAll && <Check size={15}/>}{mode === 'scope' ? 'Approve changes' : rejectAll ? 'Withdraw all' : mode === 'compare' ? 'Approve selection' :
             mode === 'edit' ? expired && !changed ? 'Revalidate fix' : 'Approve correction' : replacingTranslation ? 'Approve translation correction' : modes[mode]}
         </button>
       </div>}

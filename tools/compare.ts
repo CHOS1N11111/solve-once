@@ -174,7 +174,10 @@ export async function runComparison(
         if (!prior) {
           // Only the reviewed fixture guide can become evidence for a later ticket.
           state = resolveTicket(state, ticket, article.fix, true, { reviewedBy: 'sample' })
-          const saved = await session.run({ action: 'publish', approved: approvedVersion(state.memories[0]) })
+          // The comparison uses English tickets only. Keep the fixture payload
+          // consistent with earlier runs and omit unused translations.
+          const { translations: _translations, ...approved } = approvedVersion(state.memories[0])
+          const saved = await session.run({ action: 'publish', approved })
           if (saved.result?.action !== 'publish') throw new Error('The reviewed fixture could not be saved.')
           row.writeMs = writeMs ?? saved.result.saveMs
         }
@@ -187,7 +190,8 @@ export async function runComparison(
       }
     } finally { await session.close() }
     await checkpoint('validation')
-    const report = parseRunReport(JSON.stringify({ format: 'solve-once/run-v1', model: plan.model, meko: plan.meko, rows }))
+    const report = parseRunReport(JSON.stringify({ format: 'solve-once/run-v1', model: plan.model, meko: plan.meko, rows,
+      method: 'orbit-actions-v2', recordedAt: new Date().toISOString() }))
     let path: string
     await checkpoint('report')
     try { path = await (overrides.write ?? saveReport)(report) }

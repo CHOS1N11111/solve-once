@@ -85,6 +85,7 @@ nav a[aria-current] { color: #513ccd; background: var(--tint); font-weight: 625 
 .desk { height: calc(100dvh - var(--header)); display: grid; grid-template-columns: clamp(306px, 24.6vw, 378px) minmax(0, 1fr) clamp(294px, 23.8vw, 388px) }
 .queue, .ticket-detail, .context { min-height: 0; min-width: 0 }
 .queue { display: flex; flex-direction: column; border-right: 1px solid var(--line); background: #fbfbfd }
+.memory-card .pending-match { color: var(--green); font-size: 12px; gap: 2px }
 .queue-head { padding: 23px 21px 0; border-bottom: 1px solid var(--line) }
 .queue-head h1 { font-size: 22px }
 .primary.new { width: 31px; min-height: 31px; padding: 0; border-radius: 8px }

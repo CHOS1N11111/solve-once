@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ArrowRight, Check, ChevronDown, CircleCheck, CloudUpload, Database, HardDrive, Search, Sparkles } from 'lucide-react'
 import { localDesk } from './localDesk.ts'
 import { boardExample, lessonId } from './learning.ts'
+import { fingerprint } from './registry.ts'
+import { languageNames } from './languages.ts'
 import { approvedVersion, createAssistant, draftAction, receipt, withdrawals, type AssistAction, type AssistResponse, type Connection, type DraftResult } from './assist.ts'
 import type { Ticket } from './data.ts'
 import { memoryStatus, type Memory } from './workspace.ts'
@@ -45,24 +47,60 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [published, setPublished] = useState(new Set<string>())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const channel = useRef<BroadcastChannel | undefined>(undefined)
+  const version = useRef(0)
+  const indexChange = useRef(0)
+  const refreshConnection = useRef<() => void>(() => {})
+  function publications(next: Set<string>) {
+    setPublished(current => current.size === next.size && [...current].every(item => next.has(item)) ? current : next)
+  }
   const unavailable = 'Desk unavailable. Check the local server and reload. The workspace still works offline.'
   const storageError = 'The local search index is unavailable. Check browser storage or reset the demo.'
   useEffect(() => {
     let active = true
+    const refresh = () => {
+      const attempt = ++version.current
+      void request().then(({ connection: state }) => {
+        if (!active || version.current !== attempt) return
+        setConnection(state)
+        publications(new Set(state.publishedDigests))
+        setError(previous => previous === unavailable ? '' : previous)
+      }).catch(() => {
+        if (active && version.current === attempt) { setError(unavailable); publications(new Set()) }
+      })
+    }
     const sync = (event?: StorageEvent) => {
-      if (event?.key && !['solve-once:approvals:v1', 'solve-once:publications:v1'].includes(event.key)) return
+      if (server) {
+        if (event?.key === 'solve-once:workspace:v1' || !event?.key) refresh()
+        return
+      }
+      if (event?.key && !['solve-once:approvals:v1', 'solve-once:publications:v1', 'solve-once:revocations:v1'].includes(event.key)) return
       const current = session.current
+      const attempt = ++version.current
       void index.publications().then(value => {
-        if (active && current === session.current) setPublished(value)
-      }).catch(() => { if (active) setError(storageError) })
+        if (active && current === session.current && attempt === version.current) publications(value)
+      }).catch(() => { if (active) { setError(storageError); publications(new Set()) } })
     }
-    if (server) void request().then(value => setConnection(value.connection)).catch(() => setError(unavailable))
-    else {
-      sync()
-      window.addEventListener('storage', sync)
+    if (server) {
+      refreshConnection.current = refresh
+      window.addEventListener('focus', refresh)
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel.current = new BroadcastChannel('solve-once:desk')
+        channel.current.onmessage = () => {
+          // Invalidate displayed and in-flight answers before waiting for GET.
+          indexChange.current++
+          setPublished(new Set())
+          refresh()
+        }
+      }
     }
+    sync()
+    window.addEventListener('storage', sync)
     return () => {
       active = false
+      refreshConnection.current = () => {}
+      channel.current?.close()
+      window.removeEventListener('focus', refresh)
       window.removeEventListener('storage', sync)
       void session.current.close()
     }
@@ -91,15 +129,25 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   async function run(action: AssistAction): Promise<AssistResponse> {
     setBusy(true)
     const active = session.current
+    const indexAtStart = indexChange.current
+    const attempt = ++version.current
     try {
       const value = server ? await request(action) : await active.run(action)
       if (active === session.current) {
-        setConnection(value.connection)
-        if (value.result?.action === 'publish' && action.action === 'publish') {
-          setPublished(previous => new Set(previous).add(receipt(action.approved)))
-        } else if (value.result?.action === 'withdraw' && action.action === 'withdraw') {
-          const current = server ? undefined : await index.publications()
-          setPublished(previous => current ?? new Set([...previous].filter(text => JSON.parse(text).issue !== action.issue)))
+        if (server && attempt !== version.current) {
+          // A refresh began while the response was in transit. Obtain a
+          // current snapshot instead of overwriting it with the older one.
+          refreshConnection.current()
+        } else {
+          setConnection(value.connection)
+          if (server) publications(new Set(value.connection.publishedDigests))
+        }
+        if (indexAtStart !== indexChange.current && value.result?.action === 'draft' && value.result.source === 'verified') {
+          return { connection: value.connection, error: 'Shared memory changed. Check the current version again.' }
+        }
+        if (value.result?.action === 'publish' || value.result?.action === 'withdraw') {
+          if (server) channel.current?.postMessage('refresh')
+          else publications(await index.publications())
         }
       }
       return value
@@ -162,12 +210,22 @@ export function PublishFix({ memory }: { memory: Memory }) {
   const { connection: c, run, busy, error, published } = useAssistant()
   const [confirm, setConfirm] = useState(false)
   const [failure, setFailure] = useState('')
-  if (!c || memoryStatus(memory) !== 'active') return null
-  const approved = approvedVersion(memory)
+  const approved = memoryStatus(memory) === 'active' ? approvedVersion(memory) : undefined
+  const record = approved && receipt(approved)
+  const [proof, setProof] = useState<{ record: string; digest: string }>()
+  useEffect(() => {
+    if (!server || !record) return
+    let current = true
+    void fingerprint(record).then(digest => { if (current) setProof({ record, digest }) })
+      .catch(() => { if (current) setFailure('Could not check the publication status.') })
+    return () => { current = false }
+  }, [record])
+  if (!c || !approved || !record) return null
   const target = c.meko ? 'Meko' : 'local index'
-  if (published.has(receipt(approved))) {
+  const key = server ? (proof?.record === record ? proof.digest : undefined) : record
+  if (key && published.has(key)) {
     const preset = memory.articleId === lessonId(boardExample.lesson) ? 'board'
-      : memory.articleId === 'slack-channel-access' ? 'slack' : 'lookup'
+      : memory.articleId === 'slack-channel-access' ? 'slack' : memory.articleId === 'export-large-project' ? 'export' : 'lookup'
     return <div className="published-links">
       <small className="published row"><CircleCheck size={15}/>Published to {target}</small>
       <a href={'#handoff/' + preset} className="text-button">Test a new session<ArrowRight size={14}/></a>
@@ -180,13 +238,18 @@ export function PublishFix({ memory }: { memory: Memory }) {
     setConfirm(false)
   }
   return <div className="publish-control">
-    <button className="text-button" disabled={disabled || busy} onClick={() => setConfirm(true)}>
+    <button className="text-button" disabled={disabled || busy || !key} onClick={() => setConfirm(true)}>
       <CloudUpload size={16}/>{disabled ? 'Publishing unavailable' : 'Publish to ' + target}
     </button>
     {failure && <p className="caution" role="alert">{failure}</p>}
     {confirm && <Dialog title={'Publish to ' + target + '?'} close={() => { if (!busy) setConfirm(false) }}>
       <p>{c.meko ? 'This uses one Meko memory write. The record can persist in the configured datapack.' : server ? 'This saves a test record until the local server stops.' : 'This saves the reviewed record in this browser until you reset the demo.'}</p>
       <p className="review-preview" lang={approved.language}>{approved.fix}</p>
+      {approved.translations && <details className="publish-translations">
+        <summary>Included translations · {Object.keys(approved.translations).map(lang => languageNames[lang as Memory['language']]).join(' · ')}</summary>
+        {Object.entries(approved.translations).map(([lang, text]) =>
+          <p className="review-preview" key={lang} lang={lang}>{text}</p>)}
+      </details>}
       {approved.lesson && <div className="review-preview"><b>{approved.lesson.title}</b>
         <div>Requires {approved.lesson.conditions.join(' + ')}</div>
         {!!approved.lesson.exclusions.length && <div>Excludes {approved.lesson.exclusions.join(', ')}</div>}

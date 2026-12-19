@@ -1,20 +1,32 @@
-// Keep only a fingerprint of the currently authorized version per issue.
+// Track current and withdrawn versions by fingerprint only.
 // Without the published text, the registry cannot supply a reply.
 export type ApprovalStore = {
   preflight?(): Promise<void>
   withdraw?(issue: string, digest: string): Promise<void>
+  isRevoked?(issue: string, digest: string): Promise<boolean>
   read(issue: string): Promise<string | undefined>
   write(issue: string, digest: string | undefined): Promise<void>
 }
 
 export function memoryApprovalStore(): ApprovalStore {
   const current = new Map<string, string>()
+  const revoked = new Map<string, Set<string>>()
+  const revoke = (issue: string, digest: string) => {
+    const values = revoked.get(issue) ?? new Set<string>()
+    values.add(digest)
+    revoked.set(issue, values)
+  }
   return {
     async read(issue) { return current.get(issue) },
+    async isRevoked(issue, digest) { return revoked.get(issue)?.has(digest) ?? false },
     async withdraw(issue, digest) {
+      revoke(issue, digest)
       if (current.get(issue) === digest) current.delete(issue)
     },
     async write(issue, digest) {
+      if (digest !== undefined && revoked.get(issue)?.has(digest)) throw new Error('This review was withdrawn.')
+      const previous = current.get(issue)
+      if (previous && previous !== digest) revoke(issue, previous)
       if (digest === undefined) current.delete(issue)
       else current.set(issue, digest)
     },

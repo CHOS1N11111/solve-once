@@ -20,6 +20,8 @@ export type RunReport = {
   model: boolean
   meko: boolean
   rows: RunRow[]
+  method?: 'orbit-actions-v2'
+  recordedAt?: string
 }
 
 const limit = 128 * 1024
@@ -40,7 +42,7 @@ function count(value: unknown): number {
   return value
 }
 function time(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return invalid()
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) return invalid()
   return value
 }
 function usage(value: unknown): ModelUsage {
@@ -55,6 +57,27 @@ function usage(value: unknown): ModelUsage {
   return { inputTokens, outputTokens, totalTokens, ...(reasoningTokens !== undefined ? { reasoningTokens } : {}) }
 }
 
+// Bound totals as well as individual observations so imported measurements
+// remain finite and integer counts retain their precision in every summary.
+function validateTotals(rows: RunRow[]) {
+  let tokens = 0
+  let counts = 0
+  let elapsed = 0
+  for (const row of rows) {
+    counts = count(counts + count(row.counts.memory) + count(row.counts.knowledge) + count(row.counts.conversations))
+    elapsed = time(elapsed + time(row.searchMs))
+    for (const value of [row.writeMs, row.draftMs]) if (value !== undefined) elapsed = time(elapsed + time(value))
+    if (row.usage !== undefined) tokens = count(tokens + usage(row.usage).totalTokens)
+  }
+}
+
+function timestamp(value: unknown): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) invalid()
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== value) invalid()
+  return value
+}
+
 // Imported reports contain fixture identities and numeric or boolean observations only.
 // Measurements and pass labels remain self-reported, not service attestations.
 export function parseRunReport(raw: string): RunReport {
@@ -62,9 +85,13 @@ export function parseRunReport(raw: string): RunReport {
   let parsed: unknown
   try { parsed = JSON.parse(raw) } catch { return invalid() }
   const report = object(parsed)
-  shape(report, ['format', 'model', 'meko', 'rows'])
+  shape(report, ['format', 'model', 'meko', 'rows'], ['method', 'recordedAt'])
   if (report.format !== 'solve-once/run-v1' || typeof report.model !== 'boolean' ||
       typeof report.meko !== 'boolean' || !Array.isArray(report.rows)) invalid()
+  const hasMethod = Object.hasOwn(report, 'method')
+  const hasRecordedAt = Object.hasOwn(report, 'recordedAt')
+  if (hasMethod && report.method !== 'orbit-actions-v2') invalid()
+  const recordedAt = hasRecordedAt ? timestamp(report.recordedAt) : undefined
   const order = report.rows.length === 2 ? ['1024', '1048'] : [...tickets].reverse().map(ticket => ticket.id)
   if (report.rows.length !== order.length) invalid()
   const published = new Map<string, string>()
@@ -103,7 +130,9 @@ export function parseRunReport(raw: string): RunReport {
     if (!source) published.set(issue, ticketId)
     return result
   })
-  return { format: 'solve-once/run-v1', model: report.model, meko: report.meko, rows }
+  validateTotals(rows)
+  return { format: 'solve-once/run-v1', model: report.model, meko: report.meko, rows,
+    ...(hasMethod ? { method: 'orbit-actions-v2' } : {}), ...(hasRecordedAt ? { recordedAt } : {}) }
 }
 
 export function runSummary(rows: RunRow[]): {
@@ -111,6 +140,7 @@ export function runSummary(rows: RunRow[]): {
   avoidedCalls: number; baselinePass: number; sharedPass: number;
   baselineTokens?: number; sharedTokens?: number; actualCalls: number; avgSearchMs: number;
 } {
+  validateTotals(rows)
   const summary = {
     tickets: rows.length, searches: rows.length, writes: 0, hits: 0, crossAgent: 0,
     avoidedCalls: 0, baselinePass: 0, sharedPass: 0, actualCalls: 0, avgSearchMs: 0,

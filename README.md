@@ -23,15 +23,15 @@ Open [the workspace](http://127.0.0.1:5173/). The default app runs in the browse
 4. Choose **Test a new session**, reload the page and select **Search shared memory**. Iris should retrieve the exact revision from #1047 with a different question. The request contains only a ticket ID, subject, message and agent. The result shows its source, version and expiry.
 5. Retire the fix in **Memory**. Repeat the [Slack lookup](http://127.0.0.1:5173/#handoff/slack). A search can still find the old record, but the reviewer has withdrawn its approval. The answer stays hidden.
 
-For a handoff in the same workspace, try **Similar ticket #1035** after step 3. Its **Check context** action checks the current workspace revision against the search results. The independent lookup above works without supplying that revision.
+For a handoff in the same workspace, try **Similar ticket #1035** after step 3. Use **Memory matches** in the open inbox or an **open** count in Memory to jump to a pending matching ticket. **Check context** checks the current workspace revision against the search results. The independent lookup above works without supplying that revision.
 
 The static demo stores the inbox, published records and approval fingerprints separately in the current browser. A reload clears usage counters and draft caches. **Reset demo** in the account menu clears local publications and restores the sample inbox. The demo uses a single trusted workspace per origin. Browser storage is editable by anyone with access to the browser.
 
 ### Teach an unfamiliar issue
 
 1. Choose **New ticket** (+), load **Board freeze** and create the ticket. Select **Check published fixes** to see the first miss.
-2. Choose **Use specialist example**. Review the proposed reply, required conditions and exclusions. Choose **Approve & resolve** and publish the fix to the local index.
-3. Select **Test a new session** and search for the paraphrased request. Then select **Offline counterexample** and search again. The second ticket needs a specialist even though it shares the symptoms.
+2. Choose **Use specialist example**. Review the proposed reply, required conditions and exclusions. Open **Test this fix** to try **Similar request** and **Offline case** before approval or publication. This local preview makes no search or write.
+3. Choose **Approve & resolve** and publish the fix to the local index. Select **Test a new session** and search for the paraphrased request. Then select **Offline counterexample** and search again. The second ticket needs a specialist even though it shares the symptoms.
 
 For a different unknown ticket, enter a reply and enable **Teach the team a new issue**. Give it a title and 2–5 distinct conditions, one per line. Every line must match the original ticket. Use `|` for alternatives on a line and enter up to five exclusions. The [matcher](src/learning.ts) supports explicit synonyms and common negations. It cannot infer a new synonym or interpret arbitrary prose. Manual replies remain private by default. Ambiguous tickets require review.
 
@@ -45,13 +45,15 @@ Settings control the **7, 30 or 90 day** lifetime and default sharing for new ap
 
 In **Memory**, inspect a fix's source and revision. Report an incorrect fix with a reason to block reuse. Approve a corrected revision to restore reuse. Expired fixes require renewal. Retiring a fix stops reuse and preserves its history.
 
+For a taught specialist fix, choose **Edit exclusions** and test the proposed scope with **Test this fix**. Approving changes withdraws the old version and preserves its original expiry. Publish the revised fix again before independent reuse.
+
 Sharing a different reply for an approved issue pauses both versions. Compare them in Memory and choose which to keep. If neither is correct, withdraw both with a reason and supply a correction. Resolved tickets retain their original replies and source revisions.
 
 ### Try another language
 
 The interface is in English. Ticket routing and approved replies support **English, Chinese and Spanish** for the bundled issue families. Choose **New ticket** (+), select the **Chinese** or **Spanish** export preset, and create the ticket to try localized reuse.
 
-Bundled fixes include reviewed translations. After a custom revision, approve each missing translation in Memory before reuse in that language. A corrected translation creates a new revision while retaining the original expiry. The independent lookup uses only the published language. Other languages require an approved workspace translation. Language detection uses deterministic rules and honors common explicit reply-language requests.
+Bundled fixes include reviewed translations. After a custom revision, approve each missing translation in Memory before reuse in that language. A corrected translation creates a new revision while retaining the original expiry. Publish again to include the source reply and approved translations in one record. Independent lookup returns the approved English, Chinese or Spanish reply for the requested language. Missing translations require review. Language detection uses deterministic rules and honors common explicit reply-language requests.
 
 ## Connect a model and Meko
 
@@ -119,11 +121,11 @@ npm run compare -- --full
 
 Both commands above are offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run has a fresh identifier. Retrieval requests carry only the question and agent metadata. Only the pre-reviewed fixture solution for the first ticket in each family is written. Generated drafts never become automatic approvals.
 
-When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. **Actual model calls** includes those control requests. **Potential calls avoided** describes the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. The independent English action checks can reject valid paraphrases.
+When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. Actual model calls include those control requests. Calls avoided describe the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. The independent English action checks can reject valid paraphrases.
 
 Confirmed service comparisons create a local `reports/progress-*.json` snapshot. It records phase, completed tickets, attempted operations and reported token totals. A pending or unreported generation counts as unknown usage. A truncated draft is discarded, but its reported usage still counts. The snapshot excludes prompts, answers and credentials. Inspect it after an interruption before planning another run. It cannot resume an interrupted run or determine provider billing.
 
-Open [Insights](http://127.0.0.1:5173/#insights) and choose **Import report** to replay the resulting `reports/session-*.json`. Compare first and repeat tickets by search, generation and write time, operation count and model tokens. Reasoning tokens, when reported, are already included in output. The replay can show whether each draft reproduced the guide verbatim without storing the draft text. Imported data is self-reported.
+Open [Insights](http://127.0.0.1:5173/#insights) and switch between **Overview**, **Transfer test**, **Memory checks** and **Inbox reviews**. In Overview, choose **Import report** to replay `reports/session-*.json`. Filter failed checks, missed repeats or cross-agent handoffs and export per-ticket **CSV**. Compare first and repeat tickets by shared time, operations and model tokens. P90 uses individual shared-workflow ticket times and excludes generation performed only for the control. Reasoning tokens are already included in output when reported. The replay can show whether a draft copied the guide without storing its text. Imported data is self-reported.
 
 ### Build a static demo with a recorded run
 
@@ -144,7 +146,7 @@ After building, run `npm run handoff` and open [the dedicated session](http://12
 
 ## Test transfer to new issues
 
-Choose **Run transfer test** in [Insights](http://127.0.0.1:5173/#insights) or run `npm run study`. This offline test creates fresh assistants for 48 questions. A specialist supplies a predefined answer and matching rules after each first encounter. Subsequent readers share a search index and a separate approval registry. The raw workflow uses the first search hit from the same index. The reviewed workflow checks the current authorization and scope before answering.
+Choose **Run transfer test** under **Transfer test** in [Insights](http://127.0.0.1:5173/#insights) or run `npm run study`. Import the resulting `reports/transfer-*.json` to replay its saved observations. This offline test creates fresh assistants for 48 questions. A specialist supplies a predefined answer and matching rules after each first encounter. Subsequent readers share a search index and a separate approval registry. The raw workflow uses the first search hit from the same index. The reviewed workflow checks the current authorization and scope before answering.
 
 | Workflow | Correct repeats | Unsafe answers | Correct handling |
 | --- | ---: | ---: | ---: |
@@ -156,7 +158,7 @@ Correct handling includes sending 12 initial requests, 12 excluded cases and 12 
 
 ## Measure reuse
 
-Open **Insights** and choose **Run local benchmark**, or run the evaluator from a terminal.
+Open **Overview** in **Insights** and choose **Run local benchmark**, or run the evaluator from a terminal.
 
 ```sh
 npm run evaluate -- --pair
@@ -167,9 +169,9 @@ Each run starts with an empty set of approvals. The full replay reads the oldest
 
 **Insights** compares the paired arms, including a repeats-only view. First-versus-repeat figures describe different ticket groups and do not measure paired improvement. Traces show actions, timing and correctness. Evaluator reports go into the ignored `reports/` directory and can be imported into Insights. Imported measurements are self-reported. Legacy reports without controls remain viewable without paired comparisons.
 
-Insights also runs independent local **memory checks** through `memoryChecks` in [src/checks.ts](src/checks.ts). They cover incorrect fixes, expiry and renewal, conflicts, multilingual reuse, translation approval and uncertain routing. Each shows its expected and actual outcome. These isolated checks do not count as benchmark tickets or change your inbox.
+The **Memory checks** tab runs independent local checks through `memoryChecks` in [src/checks.ts](src/checks.ts). They cover incorrect fixes, expiry and renewal, conflicts, multilingual reuse, translation approval and uncertain routing. Expand a category to see expected and actual outcomes. These checks do not count as benchmark tickets or change your inbox.
 
-Expand **Inbox reviews** to see which suggested fixes the demo reviewer accepted unchanged or edited. Cross-agent and cross-language counts include unchanged approvals only. These local counts exclude the preloaded history and stay out of exported reports.
+Select **Inbox reviews** to see which suggested fixes the demo reviewer accepted unchanged or edited. Cross-agent and cross-language counts include unchanged approvals only. These local counts exclude the preloaded history and stay out of exported reports.
 
 | Metric | Interpretation |
 | --- | --- |

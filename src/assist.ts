@@ -11,12 +11,15 @@ export type Operations = { searches: number; writes: number; generations: number
 export type Connection = {
   meko: boolean
   model: boolean
+  publishedDigests?: string[]
   limits?: Operations
   used: Operations
   stopped: boolean
 }
 export type Question = Pick<Ticket, 'id' | 'subject' | 'message' | 'agent'>
-export type Approved = Pick<Memory, 'id' | 'sourceId' | 'articleId' | 'agent' | 'language' | 'fix' | 'reviewedAt' | 'expiresAt' | 'lesson'>
+export type Approved = Pick<Memory, 'id' | 'sourceId' | 'articleId' | 'agent' | 'language' | 'fix' | 'reviewedAt' | 'expiresAt' | 'lesson'> & {
+  translations?: Memory['translations']
+}
 export type AssistAction =
   | { action: 'draft' | 'restore'; ticket: Question; approved?: Approved; translation?: string }
   | { action: 'recall'; ticket: Question }
@@ -29,6 +32,7 @@ export type DraftResult = {
   source: 'guide' | 'workspace' | 'verified'
   sourceId?: string
   sourceAgent?: Ticket['agent']
+  sourceLanguage?: Language
   versionId?: string
   verifiedUntil?: number
   independent?: boolean
@@ -47,7 +51,10 @@ export type AssistResponse = { connection: Connection; result?: AssistResult; er
 export function approvedVersion(memory: Memory): Approved {
   if (memoryStatus(memory) !== 'active') throw new Error('Review this version before sharing it.')
   const { id, sourceId, articleId, agent, language, fix, reviewedAt, expiresAt } = memory
-  return { id, sourceId, articleId, agent, language, fix, reviewedAt, expiresAt, ...(memory.lesson && { lesson: memory.lesson }) }
+  const variants = languages.filter(lang => lang !== language && memory.translations[lang])
+  const translations = Object.fromEntries(variants.map(lang => [lang, memory.translations[lang]]))
+  return { id, sourceId, articleId, agent, language, fix, reviewedAt, expiresAt,
+    ...(memory.lesson && { lesson: memory.lesson }), ...(variants.length && { translations }) }
 }
 
 export function draftAction(ticket: Ticket, memory?: Memory): Extract<AssistAction, { action: 'draft' | 'restore' }> {
@@ -70,8 +77,11 @@ function content(value: unknown, max: number) {
 }
 
 function validApproval(value: unknown, now: number): value is Approved {
-  if (!shape(value, ['id', 'sourceId', 'articleId', 'agent', 'language', 'fix', 'reviewedAt', 'expiresAt', 'lesson'])) return false
+  if (!shape(value, ['id', 'sourceId', 'articleId', 'agent', 'language', 'fix', 'reviewedAt', 'expiresAt', 'lesson', 'translations'])) return false
   const m = value as Approved
+  const variants = m.translations
+  if (variants !== undefined && (!shape(variants, languages.filter(lang => lang !== m.language)) ||
+      !Object.keys(variants).length || !Object.values(variants).every(text => content(text, 2000)))) return false
   return typeof m.sourceId === 'string' && /^\d{4,10}$/.test(m.sourceId)
     && typeof m.id === 'string' && (m.id === 'fix-' + m.sourceId || /^revision-\d{1,10}$/.test(m.id))
     && (m.lesson === undefined ? articles.some(a => a.id === m.articleId)
@@ -80,6 +90,7 @@ function validApproval(value: unknown, now: number): value is Approved {
     && content(m.fix, 2000) && languages.includes(m.language) && Number.isSafeInteger(m.reviewedAt)
     && Number.isSafeInteger(m.expiresAt) && m.reviewedAt <= now && now < m.expiresAt
     && m.expiresAt - m.reviewedAt <= 90 * day
+    && receipt(m).length <= 16_000
 }
 
 export function validAction(input: unknown, now = Date.now()): input is AssistAction {
@@ -102,8 +113,9 @@ export function validAction(input: unknown, now = Date.now()): input is AssistAc
   if (!Object.hasOwn(input, 'approved')) return (matches.length === 1 || input.action === 'restore') && !Object.hasOwn(input, 'translation')
   if (!validApproval(input.approved, now)) return false
   if (input.approved.lesson ? matches.length || !lessonMatches(input.approved.lesson, text) : input.approved.articleId !== matches[0]?.id) return false
-  return input.approved.language === detectLanguage(text)
-    ? !Object.hasOwn(input, 'translation') : content(input.translation, 2000)
+  const language = detectLanguage(text)
+  return input.approved.language === language ? !Object.hasOwn(input, 'translation')
+    : content(input.translation, 2000) && input.approved.translations?.[language] === input.translation
 }
 
 // Use an exact, versioned receipt. Neither semantic similarity nor a matching ticket ID authorizes a reply.
@@ -111,7 +123,7 @@ export function receipt(m: Approved, runId?: string) {
   return JSON.stringify({
     format: 'solve-once/v1', runId, issue: m.articleId, title: articles.find(a => a.id === m.articleId)?.title,
     id: m.id, sourceId: m.sourceId, sourceAgent: m.agent, language: m.language,
-    reviewedAt: m.reviewedAt, expiresAt: m.expiresAt, fix: m.fix, lesson: m.lesson,
+    reviewedAt: m.reviewedAt, expiresAt: m.expiresAt, fix: m.fix, lesson: m.lesson, translations: m.translations,
   })
 }
 
@@ -123,9 +135,16 @@ export async function withdrawals(before: Memory[], after: Memory[], runId?: str
     if (memoryStatus(old) !== 'active') continue
     const next = after.find(item => item.id === old.id)
     if (next === old) continue
-    const text = receipt(approvedVersion(old), runId)
+    const previous = approvedVersion(old)
+    const text = receipt(previous, runId)
     if (next && memoryStatus(next) === 'active' && text === receipt(approvedVersion(next), runId)) continue
     actions.push({ action: 'withdraw', issue: old.articleId, digest: await fingerprint(text) })
+    // Earlier publications contained the source language alone. A correction
+    // must also retire that receipt if it still exists in a persistent index.
+    if (previous.translations) {
+      const legacy = receipt({ ...previous, translations: undefined }, runId)
+      actions.push({ action: 'withdraw', issue: old.articleId, digest: await fingerprint(legacy) })
+    }
   }
   return actions
 }
@@ -168,7 +187,7 @@ function candidate(text: string, query: string, issue: string | undefined, now: 
   const m: Approved = {
     id: value.id, sourceId: value.sourceId, articleId: value.issue, agent: value.sourceAgent,
     language: value.language, fix: value.fix, reviewedAt: value.reviewedAt, expiresAt: value.expiresAt,
-    lesson: value.lesson,
+    lesson: value.lesson, translations: value.translations,
   }
   if (!validApproval(m, now) || receipt(m, runId) !== text) return
   if (m.lesson ? !lessonMatches(m.lesson, query) : issue !== m.articleId) return
@@ -181,13 +200,26 @@ type Cached = { result: DraftResult; proof?: Proof; savedAt: number }
 export function createAssistant({ connect, model, meko, limits, runId, approvals, now = Date.now }: Options) {
   const registry = approvals ?? memoryApprovalStore()
   const used = { searches: 0, writes: 0, generations: 0 }
-  const saved = new Set<string>()
+  const saved = new Map<string, string>()
   const revoked = new Set<string>()
   const drafts = new Map<string, Cached>()
   let store: ContextStore | undefined
   let stopped = false
   let busy = false
-  const status = (): Connection => ({ meko, model: !!model, limits, used: { ...used }, stopped })
+  const status = (): Connection => ({ meko, model: !!model, limits, used: { ...used }, stopped,
+    ...(saved.size && { publishedDigests: [...saved.values()] }) })
+  // A different reviewer can withdraw a publication through the same store.
+  // Consult only the approval registry, never the retrieval or model service.
+  async function currentDigest(issue: string) {
+    const known = saved.get(issue)
+    const active = await registry.read(issue)
+    if (known && known !== active && saved.get(issue) === known) saved.delete(issue)
+    return active
+  }
+  async function refreshStatus() {
+    await Promise.all([...saved.keys()].map(currentDigest))
+    return status()
+  }
   const fail = (error: string): AssistResponse => ({ connection: status(), error })
   async function close() {
     stopped = true
@@ -197,8 +229,12 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
     await active?.close()
   }
   async function withdraw(issue: string, digest: string) {
+    if (saved.get(issue) === digest) saved.delete(issue)
     if (registry.withdraw) await registry.withdraw(issue, digest)
     else if (await registry.read(issue) === digest) await registry.write(issue, undefined)
+  }
+  async function withdrawn(issue: string, digest: string) {
+    return await registry.isRevoked?.(issue, digest) || revoked.has(digest)
   }
   function remaining(key: keyof Operations) {
     return !limits || used[key] < limits[key]
@@ -222,10 +258,15 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
     busy = true
     let stage = 'Approval check'
     try {
+      const sourceDigest = approved && record && input.action !== 'publish' ? await fingerprint(record) : undefined
+      if (approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) {
+        drafts.delete(key)
+        return fail('This version is no longer active.')
+      }
       const cached = drafts.get(key)
       if (cached && (input.action === 'draft' || input.action === 'restore')) {
         const { result, proof, savedAt } = cached
-        const current = !proof || (await registry.read(proof.issue) === proof.digest && !revoked.has(proof.digest))
+        const current = !proof || (await currentDigest(proof.issue) === proof.digest && !revoked.has(proof.digest))
         // A previous miss must not hide a newly indexed fix indefinitely.
         if (!stopped && current && (result.verifiedUntil ?? Infinity) > now() &&
             (input.action === 'restore' || result.source === 'verified' || now() - savedAt < 30_000)) {
@@ -237,28 +278,28 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       if (input.action === 'publish') {
         const m = input.approved
         const digest = await fingerprint(record!)
-        if (saved.has(digest)) return fail('This revision was already published in this session.')
+        if (saved.get(m.articleId) === digest) return fail('This revision was already published in this session.')
         if (!remaining('writes')) return fail('Session limit reached. No request was sent.')
-        if (m.expiresAt <= now() || revoked.has(digest) || stopped) return fail('This version is no longer active.')
+        if (await withdrawn(m.articleId, digest) || m.expiresAt <= now() || stopped) return fail('This version is no longer active.')
         if (await registry.read(m.articleId) === digest) return fail('This revision was already published.')
         await registry.preflight?.()
-        if (stopped || revoked.has(digest) || m.expiresAt <= now()) return fail('This version is no longer active.')
+        if (await withdrawn(m.articleId, digest) || stopped || m.expiresAt <= now()) return fail('This version is no longer active.')
         stage = 'Context connection'
         store ??= await connect()
-        if (stopped || revoked.has(digest) || m.expiresAt <= now()) return fail('This version is no longer active.')
+        if (await withdrawn(m.articleId, digest) || stopped || m.expiresAt <= now()) return fail('This version is no longer active.')
         stage = 'Memory write'
         used.writes++
         const start = performance.now()
         await store.save(m.agent, record!)
         const saveMs = performance.now() - start
-        if (stopped || revoked.has(digest) || m.expiresAt <= now()) return fail('Review ended. Check the write status before publishing again.')
+        if (await withdrawn(m.articleId, digest) || stopped || m.expiresAt <= now()) return fail('Review ended. Check the write status before publishing again.')
         stage = 'Approval registration after write'
         await registry.write(m.articleId, digest)
-        if (stopped || revoked.has(digest) || m.expiresAt <= now()) {
+        if (await withdrawn(m.articleId, digest) || stopped || m.expiresAt <= now()) {
           await withdraw(m.articleId, digest)
           return fail('This version is no longer active.')
         }
-        saved.add(digest)
+        saved.set(m.articleId, digest)
         drafts.clear()
         return { connection: status(), result: { action: 'publish', saveMs } }
       }
@@ -292,8 +333,8 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
         const item = candidate(text, query, article?.id, now(), runId)
         if (!item) continue
         const digest = await fingerprint(text)
-        const active = await registry.read(item.articleId)
-        if (revoked.has(digest)) continue
+        const active = await currentDigest(item.articleId)
+        if (await withdrawn(item.articleId, digest)) continue
         // Explicit reviews can also verify a warm, standalone workspace.
         // Desks with a shared registry always require the current digest.
         if (active !== digest && (approvals || active || text !== record)) continue
@@ -303,17 +344,19 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       }
       if (stopped) return fail('Search stopped.')
       if (approved && approved.expiresAt <= now()) return fail('This version expired during search.')
-      if (proof && await registry.read(proof.issue) !== proof.digest) return miss('unverified')
+      if (approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) return miss('unverified')
+      if (proof && await currentDigest(proof.issue) !== proof.digest) return miss('unverified')
       if (verified && (stopped || verified.expiresAt <= now() || (proof && revoked.has(proof.digest)))) return miss('unverified')
       if (verified && approved && receipt(verified, runId) !== record) return miss('ambiguous')
-      if (verified && !approved && verified.language !== language) return miss('translation')
+      if (verified && verified.language !== language && !verified.translations?.[language]) return miss('translation')
       if (input.action === 'recall' && !verified) return miss(counts.memory ? 'unverified' : 'missing')
       const evidence = verified ?? approved
       const result: DraftResult = {
         action: 'draft', source: verified ? 'verified' : approved ? 'workspace' : 'guide',
         sourceId: evidence?.sourceId, language, generated: false, searchMs, counts,
-        ...(verified && { sourceAgent: verified.agent, versionId: verified.id, independent: !approved, verifiedUntil: verified.expiresAt }),
-        fix: (input.action !== 'recall' ? input.translation : undefined) ?? evidence?.fix ?? guideFix(article, language),
+        ...(verified && { sourceAgent: verified.agent, sourceLanguage: verified.language, versionId: verified.id,
+          independent: !approved, verifiedUntil: verified.expiresAt }),
+        fix: evidence ? (evidence.language === language ? evidence.fix : evidence.translations![language]!) : guideFix(article, language),
       }
       // A verified hit never needs a model call. Raw search results are never prompt instructions.
       if (!verified && model) {
@@ -332,6 +375,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
         result.usage = reply.usage
       }
       if (approved && approved.expiresAt <= now()) return fail('This version expired during generation.')
+      if (result.generated && approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) return miss('unverified')
       // Recall always performs a search. Keep its proof so an inbox approval
       // can recheck the digest locally, even after the last search allowance.
       if (drafts.size >= 64) drafts.clear()
@@ -344,5 +388,5 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       return fail(message + ' Session stopped without retry. Keep the local draft.')
     } finally { busy = false }
   }
-  return { status, run, close }
+  return { status, refreshStatus, run, close }
 }

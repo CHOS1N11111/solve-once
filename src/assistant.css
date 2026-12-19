@@ -43,6 +43,8 @@
 }
 .modal-body .review-preview { background: #f6f7fb; padding: 13px; border-radius: 8px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; max-height: 28dvh; overflow-y: auto }
 .publish-control small { line-height: 1.55; display: block }
+.publish-translations { margin: 12px 0 16px; color: var(--purple); font-size: 13px }
+.publish-translations p { margin-top: 8px }
 .draft-inner .draft-evidence + .checkbox { align-items: flex-start }
 .draft-inner .draft-evidence + .checkbox input { margin-top: 1px }
 @media (min-width: 721px) and (max-width: 1120px) {

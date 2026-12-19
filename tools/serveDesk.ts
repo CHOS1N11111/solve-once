@@ -12,7 +12,8 @@ import { memoryApprovalStore } from '../src/registry.ts';
 const host = '127.0.0.1:4175';
 const origin = `http://${host}`;
 const maxBody = 24 * 1024;
-type Session = Pick<ReturnType<typeof createAssistant>, 'status' | 'run'>;
+type Assistant = ReturnType<typeof createAssistant>;
+type Session = Pick<Assistant, 'status' | 'run'> & Partial<Pick<Assistant, 'refreshStatus'>>;
 
 export interface DeskRequest extends AsyncIterable<string | Uint8Array> {
   url?: string;
@@ -41,7 +42,7 @@ export async function handleDeskRequest(request: DeskRequest, response: DeskResp
   if (request.headers.host !== host) return reject(403);
   if (request.headers.origin !== undefined && request.headers.origin !== origin) return reject(403);
   if (request.method === 'GET') {
-    try { return send(200, { connection: session.status() }); }
+    try { return send(200, { connection: session.refreshStatus ? await session.refreshStatus() : session.status() }); }
     catch { return send(500, { error: 'Desk unavailable.' }); }
   }
   if (request.method !== 'POST') return reject(405);

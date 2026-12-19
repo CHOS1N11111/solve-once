@@ -18,21 +18,20 @@ export function MemoryChecks() {
       setAttempt(value => value + 1)
     } catch {
       setChecks(null)
-      setError('The local checks could not complete. Try running them again.')
+      setError('Checks could not finish. Try again.')
     }
   }
 
   return <section className="memory-checks" aria-labelledby={heading}>
     <div className="memory-checks-heading">
-      <div><h2 id={heading}>Memory checks</h2>
-        <p>Run isolated local checks for validity, conflicts, languages and routing. Your inbox and imported results stay unchanged.</p>
+      <div><h2 id={heading} className="memory-checks-label">Memory checks</h2>
+        <p>Test memory rules locally.</p>
       </div>
-      <button className="secondary memory-checks-run" onClick={run}>{checks ? 'Run checks again' : 'Run checks'}</button>
+      <button className="secondary memory-checks-run" onClick={run}>Run checks</button>
     </div>
     <div className="memory-checks-announcement" role="status" aria-live="polite">
       {checks && <p className={'memory-checks-total' + (passed !== checks.length ? ' memory-checks-total-failed' : '')}>
         <strong>{passed} / {checks.length} passed</strong>
-        <span>{passed === checks.length ? 'All local checks passed.' : `${checks.length - passed} local checks need attention.`}</span>
       </p>}
     </div>
     {error && <p className="memory-checks-error" role="alert">{error}</p>}
@@ -41,9 +40,9 @@ export function MemoryChecks() {
       const successes = entries.filter(check => check.passed).length
       const failed = successes !== entries.length
       return <details className={'memory-checks-group' + (failed ? ' memory-checks-group-failed' : '')}
-        key={`${attempt}-${group}`} open={failed}>
+        key={`${attempt}-${group}`}>
         <summary><span className="memory-checks-group-name">{group}</span>
-          <span className="memory-checks-group-count">{successes} / {entries.length} passed</span>
+          {failed && <span className="memory-checks-group-count">{entries.length - successes} failed</span>}
         </summary>
         <ul className="memory-checks-list">{entries.map(check => <li key={check.id}
           className={'memory-checks-item' + (!check.passed ? ' memory-checks-item-failed' : '')}>
@@ -54,6 +53,6 @@ export function MemoryChecks() {
             <div><dt>Actual</dt><dd>{check.actual}</dd></div></dl>
         </li>)}</ul>
       </details>
-    })}</div> : !error && <p className="memory-checks-empty">Check memory rules against separate fixtures. Results appear here after you run the checks.</p>}
+    })}</div> : <ul className="memory-checks-categories" aria-label="Check categories">{groups.map(group => <li key={group}>{group}</li>)}</ul>}
   </section>
 }

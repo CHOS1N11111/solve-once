@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, FlaskConical, GitBranch, Play, ShieldCheck } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Download, FlaskConical, GitBranch, Play, ShieldCheck } from 'lucide-react'
 import { runTransferStudy, summarizeTransfer, type StudyRow } from './transferStudy.ts'
+import { createTransferReport, transferRows, type TransferReport } from './transferReport.ts'
 import './recoveryStudy.css'
 
 const arms = [
@@ -14,9 +15,11 @@ const phases = [
 ] as const
 const outcomes = { correct: 'Correct answer', unsafe: 'Unsafe answer', held: 'Held for review' }
 
-export function RecoveryStudy() {
+export function RecoveryStudy({ imported }: { imported?: TransferReport }) {
   const heading = useId()
-  const [rows, setRows] = useState<StudyRow[]>()
+  const [rows, setRows] = useState<StudyRow[] | undefined>(() => imported ? transferRows(imported) : undefined)
+  const [report, setReport] = useState(imported)
+  const [importedRun, setImportedRun] = useState(Boolean(imported))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(true)
@@ -24,18 +27,39 @@ export function RecoveryStudy() {
   const [position, setPosition] = useState(0)
   const attempt = useRef(0)
   useEffect(() => () => { attempt.current++ }, [])
+  useEffect(() => {
+    if (!imported) return
+    attempt.current++
+    setRows(transferRows(imported))
+    setReport(imported)
+    setImportedRun(true)
+    setBusy(false)
+    setError('')
+    setPhase('all')
+    setPosition(0)
+    setExpanded(true)
+  }, [imported])
+
+  function download() {
+    if (!report) return
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
+    link.download = 'solve-once-transfer.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
 
   async function run() {
     const current = ++attempt.current
     setBusy(true)
     setError('')
-    setRows(undefined)
     try {
       const observations = await runTransferStudy()
       if (current !== attempt.current) return
-      if (observations.length !== 48 || new Set(observations.map(row => row.ticketId)).size !== 48 ||
-          phases.slice(1).some(phase => observations.filter(row => row.phase === phase.key).length !== 12)) throw new Error()
+      const next = createTransferReport(observations)
       setRows(observations)
+      setReport(next)
+      setImportedRun(false)
       setPhase('all')
       setPosition(0)
       setExpanded(true)
@@ -57,13 +81,15 @@ export function RecoveryStudy() {
 
   return <section className="recovery-study" aria-labelledby={heading}>
     <header className="rs-heading"><div className="rs-title"><span className="rs-icon"><GitBranch size={19}/></span><div><h2 id={heading}>Transfer to new issues</h2><p>48 tickets, 12 issues. Local simulation without models or services.</p></div></div>
-      <button className="secondary rs-run" disabled={busy} onClick={() => void run()}><Play size={13}/>{busy ? 'Running…' : 'Run transfer test'}</button>
+      <div className="rs-actions"><button className="secondary rs-run" disabled={busy} onClick={() => void run()}><Play size={13}/>{busy ? 'Running…' : rows ? 'Run again locally' : 'Run transfer test'}</button>
+        {report && <button className="secondary rs-run" onClick={download}><Download size={13}/>Export JSON</button>}</div>
     </header>
     <div className="rs-announcement" role="status" aria-live="polite">{busy ? 'Running the isolated local transfer test.' : rows ? 'Transfer test complete. Forty-eight ticket outcomes are available.' : ''}</div>
     {error && <p className="rs-error" role="alert">{error}</p>}
     {rows && <details className="rs-results" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary><span className="row"><FlaskConical size={14}/>Three workflows · 48 outcomes</span><span className="rs-collapse-label">{expanded ? 'Hide results' : 'View results'}<ChevronDown size={14}/></span></summary>
       <div className="rs-results-body">
+        <p className="rs-provenance">{importedRun ? 'Imported · self-reported observations' : 'Browser run · local simulation'} · specialist-48-v1</p>
         <table className="rs-scoreboard"><thead><tr><th scope="col">Workflow</th><th scope="col">Correct reuse<small>of {totals.guide.repeats} repeats</small></th><th scope="col">Unsafe<small>answers</small></th><th scope="col">Correct handling<small>of {totals.guide.total} tickets</small></th></tr></thead><tbody>
           {scores.map(score => <tr key={score.key} className={score.key === 'verified' ? 'rs-reviewed' : ''}>
             <th scope="row">{score.key === 'verified' && <ShieldCheck size={13}/>}<span>{score.label}</span></th><td>{score.correctReuse}<small> / {score.repeats}</small></td><td className={score.unsafe ? 'rs-unsafe' : ''}>{score.unsafe}</td><td>{score.handled}<small> / {score.total}</small></td>

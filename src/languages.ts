@@ -1,4 +1,5 @@
 import { articles, type Article } from './data.ts'
+import { deniedTerm } from './negation.ts'
 
 export type Language = 'en' | 'zh' | 'es'
 
@@ -107,12 +108,17 @@ export function findIssues(text: string): Article[] {
   const notificationsWork = /\b(?:notifications?|alerts?)\s+(?:(?:are|is|still|all|working|work|functioning|function|arrive|arriving|now)\s+)*(?:fine|normally|normal|correctly|ok|okay|not missing|not broken)\b|(?:\u901a\u77e5|\u63d0\u9192)(?:\u4e00\u76f4|\u90fd|\u662f|\u4ecd\u7136|\u4ecd|\u73b0\u5728|\u76ee\u524d|\s)*(?:\u6b63\u5e38|\u6ca1\u95ee\u9898|\u6ca1\u6709\u95ee\u9898)|\b(?:notificaciones|avisos|alertas)\s+(?:siguen\s+)?(?:funcionan|funciona|llegan|llega)\s+(?:bien|normalmente|correctamente|con normalidad)\b/.test(notificationText)
   const notificationsFail = /\b(?:notifications?|alerts?)\s+(?:(?:are|is|have|has|were|was|still|suddenly|all)\s+)*(?:missing|stopped|disappeared|broken|not arriving|not working)\b|(?:\u6536\u4e0d\u5230|\u6ca1\u6709\u6536\u5230|\u672a\u6536\u5230|\u505c\u6b62\u53d1\u9001)(?:\u901a\u77e5|\u63d0\u9192)|(?:\u901a\u77e5|\u63d0\u9192)(?:\u505c\u6b62|\u4e22\u5931|\u6d88\u5931|\u4e0d\u5de5\u4f5c|\u6ca1\u6709\u4e86|\u4e0d\u6b63\u5e38|\u672a\u53d1\u9001|\u4e0d\u53d1\u9001|\u6536\u4e0d\u5230)|\b(?:notificaciones|avisos|alertas)\s+no\s+(?:llegan|funcionan)\b/.test(notificationText)
   const noAccount = /\b(?:without|no)\s+(?:(?:an?|any|existing|orbit)\s+)*account\b|\b(?:does not|doesn't|do not|don't)\s+have\s+(?:(?:an?|any|existing|orbit)\s+)*account\b|(?:\u6ca1\u6709|\u8fd8\u6ca1|\u5c1a\u672a)(?:\u6ce8\u518c|\u73b0\u6709|\u5df2\u6709)?(?:\u8d26\u53f7|\u8d26\u6237)|\b(?:no\s+(?:tiene|tienen|tengo|tenemos)|sin)\s+(?:(?:una|ninguna|su|otra)\s+)?cuenta\b/.test(normalized)
-  return articles.filter((article) => !(article.id === 'slack-channel-access' && notificationsWork && !notificationsFail)
-    && !(article.id === 'invite-existing-account' && noAccount)
-    && article.terms.every((group, index) =>
-    (article.id === 'upload-file-limit' && index === 1 && oversized)
-      || [...group, ...(localizedTerms[article.id]?.[index] ?? [])].some((term) => contains(normalized, term)),
-  ))
+  return articles.filter(article => {
+    if (article.id === 'slack-channel-access' && notificationsWork && !notificationsFail) return false
+    if (article.id === 'invite-existing-account' && noAccount) return false
+    const groups = article.terms.map((group, index) => [...group, ...(localizedTerms[article.id]?.[index] ?? [])])
+    if (!groups.every((group, index) =>
+      (article.id === 'upload-file-limit' && index === 1 && oversized) || group.some(term => contains(normalized, term)))) return false
+    // Only inspect terms that actually selected this issue. Most queue entries
+    // match one issue, so unrelated guide aliases never run the denial parser.
+    return !groups.some(group => group.some(term => contains(normalized, term)
+      && deniedTerm(text, term, false, article.id !== 'slack-channel-access' || !notificationsFail)))
+  })
 }
 
 // These translations apply only to the bundled guide text, never a custom revision.

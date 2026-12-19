@@ -3,7 +3,8 @@ import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Database, FileCheck2, 
 import { useAssistant } from './Assistant.tsx'
 import type { DraftResult, Miss, Question } from './assist.ts'
 import { boardExample } from './learning.ts'
-import { Bot, Dialog, Handoff } from './ui.tsx'
+import { languageNames, type Language } from './languages.ts'
+import { Bot, Dialog, duration, Handoff } from './ui.tsx'
 import './freshLookup.css'
 
 const examples: Record<string, { label: string; subject: string; message: string }> = {
@@ -13,9 +14,24 @@ const examples: Record<string, { label: string; subject: string; message: string
     label: 'Slack notifications', subject: 'Slack alerts stopped in our private channel',
     message: 'Our private Slack channel no longer receives task notifications. The integration still looks connected. How can we restore delivery?',
   },
+  export: {
+    label: 'CSV export', subject: 'CSV export stuck at 99%',
+    message: 'My project export never finishes. How can I download all the tasks?',
+  },
   offline: {
     label: 'Offline counterexample', subject: 'Board freezes when pinning a lane offline',
     message: boardExample.repeat + ' I am working offline.',
+  },
+}
+
+const translated: Record<string, Record<'zh' | 'es', { subject: string; message: string }>> = {
+  slack: {
+    zh: { subject: 'Slack \u901a\u77e5\u505c\u4e86', message: '\u9891\u9053\u6539\u6210\u79c1\u5bc6\u540e\uff0cSlack \u5c31\u6536\u4e0d\u5230\u4efb\u52a1\u63d0\u9192\u4e86\u3002\u5982\u4f55\u6062\u590d\uff1f' },
+    es: { subject: 'No llegan las notificaciones de Slack', message: 'El canal ahora es privado y ya no recibimos avisos de las tareas. \u00bfC\u00f3mo los recuperamos?' },
+  },
+  export: {
+    zh: { subject: 'CSV \u5bfc\u51fa\u5361\u5728 99%', message: '\u6574\u4e2a\u9879\u76ee\u5bfc\u51fa\u65f6\u65e0\u6cd5\u5b8c\u6210\uff0c\u600e\u4e48\u4e0b\u8f7d\u6240\u6709\u4efb\u52a1\uff1f' },
+    es: { subject: 'Error al exportar CSV', message: 'La exportaci\u00f3n se detiene al 99%. \u00bfC\u00f3mo puedo descargar todas las tareas?' },
   },
 }
 
@@ -26,7 +42,6 @@ const misses: Record<Miss['reason'], { title: string; detail: string }> = {
   translation: { title: 'An approved translation is needed', detail: 'The published answer is in another language. Check the workspace for a reviewed translation.' },
 }
 
-function milliseconds(value: number) { return (value < 0.1 ? '<0.1' : value.toFixed(1)) + ' ms' }
 function expiry(value?: number) {
   return value === undefined ? 'Unavailable' : new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
@@ -38,6 +53,7 @@ export function FreshLookup({ preset }: { preset: string }) {
   const [message, setMessage] = useState(initial.message)
   const [agent, setAgent] = useState<Question['agent']>('Iris')
   const [selected, setSelected] = useState(examples[preset] ? preset : 'lookup')
+  const [language, setLanguage] = useState<Language>('en')
   const [outcome, setOutcome] = useState<DraftResult | Miss>()
   const [failure, setFailure] = useState('')
   const [pending, setPending] = useState(false)
@@ -58,12 +74,13 @@ export function FreshLookup({ preset }: { preset: string }) {
     setConfirm(false)
   }
 
-  function choose(name: string) {
-    const example = examples[name] ?? examples.lookup
+  function choose(name: string, lang: Language = 'en') {
+    const example = lang === 'en' ? examples[name] ?? examples.lookup : translated[name][lang]
     clearResult()
     setSubject(example.subject)
     setMessage(example.message)
     setSelected(name)
+    setLanguage(lang)
   }
 
   useEffect(() => {
@@ -72,6 +89,7 @@ export function FreshLookup({ preset }: { preset: string }) {
     setSubject(example.subject)
     setMessage(example.message)
     setAgent('Iris')
+    setLanguage('en')
     setSelected(examples[preset] ? preset : 'lookup')
     setOutcome(undefined)
     setFailure('')
@@ -80,7 +98,11 @@ export function FreshLookup({ preset }: { preset: string }) {
   }, [preset])
 
   // Invalidate an open result when another tab edits the publication index.
-  useEffect(() => { setOutcome(undefined) }, [published])
+  useEffect(() => {
+    inputVersion.current++
+    setOutcome(undefined)
+    setConfirm(false)
+  }, [published, sessionError])
   useEffect(() => {
     if (outcome?.action !== 'draft' || !outcome.verifiedUntil) return
     const expiresAt = outcome.verifiedUntil
@@ -138,19 +160,22 @@ export function FreshLookup({ preset }: { preset: string }) {
     <header className="page-intro fl-intro">
       <div className="fl-eyebrow"><GitBranch size={14}/>A fresh agent</div>
       <h1>Find an approved answer</h1>
-      <p>Start with a new request. Find a published fix without opening its original inbox.</p>
     </header>
 
     <div className="fl-grid">
       <section className="fl-compose" aria-labelledby="fl-request-title">
         <div className="fl-section-heading"><span className="fl-step">01</span><h2 id="fl-request-title">New request</h2><span className="fl-id">#800001</span></div>
         <div className="fl-examples" aria-label="Example requests">
-          {['board', 'slack', 'offline'].map(name => <button key={name} disabled={busy} aria-pressed={selected === name} onClick={() => choose(name)}>{examples[name].label}</button>)}
+          {['board', 'slack', 'export', 'offline'].map(name => <button key={name} disabled={busy} aria-pressed={selected === name} onClick={() => choose(name)}>{examples[name].label}</button>)}
+          {translated[selected] && <select className="fl-language" aria-label="Example language" disabled={busy} value={language}
+            onChange={event => choose(selected, event.target.value as Language)}>
+            {(['en', 'zh', 'es'] as const).map(lang => <option value={lang} key={lang}>{languageNames[lang]}</option>)}
+          </select>}
         </div>
         <form onSubmit={submit}>
           <fieldset disabled={busy}>
             <legend className="fl-sr-only">Request details</legend>
-            <label className="fl-label" htmlFor="fl-subject">Subject<span>{subject.length} / 100</span></label>
+            <label className="fl-label" htmlFor="fl-subject">Subject</label>
             <input id="fl-subject" value={subject} required maxLength={100} placeholder="What went wrong?"
               onChange={event => { clearResult(); setSelected('custom'); setSubject(event.target.value) }}/>
             <label className="fl-label" htmlFor="fl-message">Customer message<span>Use fictional details</span></label>
@@ -164,9 +189,8 @@ export function FreshLookup({ preset }: { preset: string }) {
           </fieldset>
           <div className="fl-submit"><button type="submit" className="primary" disabled={disabled}>
             <Search size={16}/>{busy ? 'Searching...' : connection?.meko ? 'Preview Meko search' : 'Search shared memory'}
-          </button><small>1 search. No model call or write.</small></div>
+          </button>{connection?.meko && <small>1 Meko search</small>}</div>
         </form>
-        <p className="fl-isolation"><ShieldCheck size={14}/>The search uses this request and agent. No inbox answer is supplied.</p>
       </section>
 
       <aside className="fl-right">
@@ -182,12 +206,15 @@ export function FreshLookup({ preset }: { preset: string }) {
                 <div><small>Approved version</small><strong>{verified.versionId ?? 'Unavailable'}</strong></div>
                 <div><small>Valid until</small><strong>{expiry(verified.verifiedUntil)}</strong></div>
               </div>
-              <div className="fl-answer"><span><FileCheck2 size={15}/>Approved text</span><p lang={verified.language}>{verified.fix}</p></div>
-              <p className="fl-proof"><ShieldCheck size={13}/>Retrieved and authorized independently. No model was called.</p>
+              <div className="fl-answer"><span><FileCheck2 size={15}/>
+                {verified.sourceLanguage && verified.sourceLanguage !== verified.language
+                  ? '' + languageNames[verified.sourceLanguage] + ' → ' + languageNames[verified.language]
+                  : languageNames[verified.language]}</span><p lang={verified.language}>{verified.fix}</p></div>
+              <p className="fl-proof"><ShieldCheck size={13}/>Approval verified · No model call</p>
             </> : miss ? <div className="fl-review"><CircleAlert size={23}/><h3>{miss.title}</h3><p>{miss.detail}</p><strong>No answer was reused.</strong><a href="#memory" className="text-button">Open memory for review<ArrowRight size={14}/></a></div>
             : <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>No search has run</h3><p>Choose an example or write a request, then search as Iris or Theo.</p><span className="fl-empty-note"><LockKeyhole size={12}/>No answer is loaded from your inbox.</span></div>}
           {outcome && !pending && <div className="fl-observations" aria-label="Search observations">
-            <span><b>{outcome.counts.memory}</b> memory</span><span><b>{outcome.counts.knowledge}</b> knowledge</span><span><b>{outcome.counts.conversations}</b> conversations</span><span>{milliseconds(outcome.searchMs)}</span>
+            <span><b>{outcome.counts.memory}</b> memory</span><span><b>{outcome.counts.knowledge}</b> knowledge</span><span><b>{outcome.counts.conversations}</b> conversations</span><span>{duration(outcome.searchMs)}</span>
           </div>}
         </section>
 

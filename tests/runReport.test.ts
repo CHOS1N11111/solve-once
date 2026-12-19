@@ -34,6 +34,78 @@ test('imports only fixture pairs or full chronological replays with optional usa
   }
 })
 
+test('optional scoring method and canonical UTC timestamps round-trip without altering legacy reports', () => {
+  for (const metadata of [
+    {}, { method: 'orbit-actions-v2' as const }, { recordedAt: '2030-01-01T00:00:00.000Z' },
+    { method: 'orbit-actions-v2' as const, recordedAt: '2028-02-29T23:59:59.123Z' },
+  ]) {
+    const value = { ...report(), ...metadata }
+    const parsed = parseRunReport(JSON.stringify(value))
+    assert.deepEqual(parsed, value)
+    assert.deepEqual(runSummary(parsed.rows), runSummary(value.rows))
+    assert.equal(Object.hasOwn(parsed, 'method'), Object.hasOwn(metadata, 'method'))
+    assert.equal(Object.hasOwn(parsed, 'recordedAt'), Object.hasOwn(metadata, 'recordedAt'))
+  }
+  const legacy = JSON.stringify(report())
+  assert.equal(JSON.stringify(parseRunReport(legacy)), legacy)
+})
+
+test('rejects unknown methods, noncanonical dates, private metadata, and metadata in rows', () => {
+  for (const method of ['orbit-actions-v1', 'orbit-actions-v3', '', null, 2, {}, []]) {
+    assert.throws(() => parseRunReport(JSON.stringify({ ...report(), method })), /Invalid session run report/)
+  }
+  for (const recordedAt of [
+    '', null, 0, {}, [], 'not a date', '2030-01-01', '2030-01-01T00:00:00Z',
+    '2030-01-01T00:00:00.000+00:00', '2030-01-01T01:00:00.000+01:00',
+    '2030-01-01T00:00:00.000z', '2030-01-01T00:00:00.0000Z',
+    '2030-02-29T00:00:00.000Z', '2030-04-31T00:00:00.000Z', '2030-01-01T24:00:00.000Z',
+    '2030-13-01T00:00:00.000Z', '2030-01-01T00:00:60.000Z',
+    ' 2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z\n',
+  ]) assert.throws(() => parseRunReport(JSON.stringify({ ...report(), recordedAt })), /Invalid session run report/)
+  for (const metadata of [{ provider: 'PRIVATE_PROVIDER' }, { prompt: 'PRIVATE_PROMPT' }, { config: { key: 'PRIVATE_KEY' } }]) {
+    assert.throws(() => parseRunReport(JSON.stringify({ ...report(), ...metadata })), /Invalid session run report/)
+  }
+  const rowMetadata = report()
+  Object.assign(rowMetadata.rows[0], { method: 'orbit-actions-v2' })
+  assert.throws(() => parseRunReport(JSON.stringify(rowMetadata)), /Invalid session run report/)
+})
+
+test('rejects unsafe token, bucket-count, and timing totals in imports and direct summaries', () => {
+  const values: RunReport[] = []
+  const tokens = report()
+  tokens.rows[0].usage = { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER }
+  values.push(tokens)
+  const buckets = report()
+  buckets.rows[0].counts.knowledge = Number.MAX_SAFE_INTEGER
+  values.push(buckets)
+  const times = report()
+  times.rows[0].searchMs = Number.MAX_SAFE_INTEGER
+  values.push(times)
+  const infiniteTime = report()
+  infiniteTime.rows[0].searchMs = Number.MAX_VALUE
+  values.push(infiniteTime)
+  for (const value of values) {
+    assert.throws(() => parseRunReport(JSON.stringify(value)), /Invalid session run report/)
+    assert.throws(() => runSummary(value.rows), /Invalid session run report/)
+  }
+})
+
+test('accepts exact safe totals and keeps fractional timing summaries finite', () => {
+  const value = report()
+  value.rows[0].usage = { inputTokens: Number.MAX_SAFE_INTEGER - 10, outputTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER - 10 }
+  value.rows[0].searchMs = 0.125
+  value.rows[1].searchMs = 0.375
+  const parsed = parseRunReport(JSON.stringify(value))
+  const summary = runSummary(parsed.rows)
+  assert.equal(summary.baselineTokens, Number.MAX_SAFE_INTEGER)
+  assert.equal(summary.avgSearchMs, 0.25)
+  assert.equal(Number.isSafeInteger(summary.sharedTokens), true)
+  const zero = report(false)
+  for (const row of zero.rows) { row.counts = { memory: row.sourceId ? 1 : 0, knowledge: 0, conversations: 0 }; row.searchMs = 0; if (row.writeMs !== undefined) row.writeMs = 0 }
+  zero.rows[0].counts.knowledge = Number.MAX_SAFE_INTEGER - 1
+  assert.equal(runSummary(parseRunReport(JSON.stringify(zero)).rows).avgSearchMs, 0)
+})
+
 test('enforces the 128 KiB byte and character limits', () => {
   const value = report()
   const raw = JSON.stringify(value).padEnd(128 * 1024, ' ')

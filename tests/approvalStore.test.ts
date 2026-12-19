@@ -35,7 +35,7 @@ test('approvals persist across independent store instances and missing entries a
   assert.equal(await restored.read(issue), firstDigest);
   await restored.write(issue, nextDigest);
   assert.equal(await store.read(issue), nextDigest);
-  assert.deepEqual(await readdir(join(directory, hash(datapack))), [hash(issue)]);
+  assert.deepEqual((await readdir(join(directory, hash(datapack)))).sort(), [hash(issue), hash(issue) + '.revoked'].sort());
 });
 
 test('datapack and issue identities are isolated through hashes rather than path segments', async t => {
@@ -344,4 +344,44 @@ test('a queued stale withdrawal cannot remove a preceding new write and failed o
   await rmdir(blockedPath);
   await second.write(blockedIssue, nextDigest);
   assert.equal(await first.read(blockedIssue), nextDigest);
+});
+
+test('withdrawal history persists independently of approvals and blocks stale writes across store instances', async t => {
+  const directory = await temporaryDirectory(t);
+  const store = fileApprovalStore(directory, datapack);
+  await store.write(issue, firstDigest);
+  await store.write(issue, nextDigest);
+  const restored = fileApprovalStore(directory, datapack);
+  assert.equal(await restored.isRevoked(issue, firstDigest), true);
+  await assert.rejects(restored.write(issue, firstDigest));
+  assert.equal(await store.read(issue), nextDigest);
+  await store.withdraw(issue, firstDigest);
+  assert.equal(await restored.read(issue), nextDigest);
+  await restored.withdraw(issue, nextDigest);
+  await assert.rejects(fileApprovalStore(directory, datapack).write(issue, nextDigest));
+  assert.equal(await store.read(issue), undefined);
+  assert.equal(await fileApprovalStore(directory, 'other-datapack').isRevoked(issue, nextDigest), false);
+  await store.write('other-issue', nextDigest);
+  assert.equal(await store.read('other-issue'), nextDigest);
+  const scope = join(directory, hash(datapack));
+  const content = await readFile(join(scope, hash(issue) + '.revoked'), 'utf8');
+  assert.deepEqual(content.split('\n'), [firstDigest, nextDigest]);
+  await writeFile(join(scope, hash(issue)), firstDigest, { mode: 0o600 });
+  assert.equal(await fileApprovalStore(directory, datapack).read(issue), undefined);
+  await restored.preflight();
+});
+
+test('malformed withdrawal history fails closed without modifying approvals', async t => {
+  const directory = await temporaryDirectory(t);
+  const store = fileApprovalStore(directory, datapack);
+  await store.write(issue, firstDigest);
+  const path = join(directory, hash(datapack), hash(issue) + '.revoked');
+  for (const content of ['', 'private-invalid-content', firstDigest + '\n', firstDigest + '\n' + firstDigest]) {
+    await writeFile(path, content, { mode: 0o600 });
+    await assert.rejects(store.read(issue));
+    await assert.rejects(store.write(issue, nextDigest));
+    await assert.rejects(store.isRevoked(issue, firstDigest));
+    await assert.rejects(store.preflight());
+    assert.equal(await readFile(join(directory, hash(datapack), hash(issue)), 'utf8'), firstDigest);
+  }
 });

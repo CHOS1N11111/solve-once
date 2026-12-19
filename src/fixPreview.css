@@ -1,0 +1,26 @@
+.fix-probe { margin: 14px 0 4px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; color: var(--body); background: white }
+.fix-probe > summary { display: flex; align-items: center; gap: 7px; color: var(--purple); font-weight: 590; font-size: 13px }
+.fix-probe > summary::-webkit-details-marker { display: none }
+.fix-probe > summary svg:last-child { margin-left: auto }
+.fix-probe[open] > summary svg:last-child { transform: rotate(180deg) }
+.fix-probe > small { display: block; margin-top: 12px }
+.fix-probe .probe-examples { flex-wrap: wrap; gap: 10px; margin: 13px 0 }
+.probe-examples .text-button { font-size: 12px; padding: 5px 8px; border-radius: 6px; background: #f3f1ff }
+.fix-probe .probe-examples:empty { display: none }
+.fix-probe label { font-size: 12px }
+.fix-probe label textarea { display: block; margin-top: 6px; min-height: 70px; font-size: 13px; font-weight: 430 }
+.probe-result { margin-top: 12px; font-size: 12px; border-radius: 8px; padding: 12px; word-break: break-word }
+.probe-result b { font-size: 13px }
+.probe-result small, .probe-result .probe-term { display: inline-block; font-size: 11px; margin-top: 8px; color: inherit }
+.probe-result .probe-term { margin-right: 5px; background: #ffffffa6; padding: 3px 6px; border-radius: 4px }
+.probe-result p { font-size: 13px; margin-top: 5px; white-space: pre-wrap }
+.probe-pass { background: #effaf6; color: var(--green) }
+.probe-hold { background: #fff6e9; color: #8d4d10 }
+.next-matches { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 15px 0; background: #fff }
+.next-matches h3 { font-size: 13px; margin-bottom: 4px }
+.next-matches h3 small { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--tint); color: var(--purple) }
+.next-matches button { width: 100%; text-align: left; padding-block: 10px; color: var(--body); font-size: 12px }
+.next-matches button + button { border-top: 1px solid var(--line) }
+.next-matches button span { flex: 1; line-height: 1.45; overflow-wrap: anywhere }
+.next-matches button:hover, .next-matches button svg { color: var(--purple) }
+@media (max-width: 720px) { .fix-probe label textarea { font-size: 16px } }

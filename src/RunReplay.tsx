@@ -1,161 +1,148 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, Cloud, Database, FileCheck2, FileText, GitBranch, HardDrive, Layers3, LockKeyhole, Search, Sparkles, X } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowRight, ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
 import { tickets } from './data.ts'
 import { Bot, duration } from './ui.tsx'
-import { runSummary, type RunReport } from './runReport.ts'
+import { runSummary, type RunReport, type RunRow } from './runReport.ts'
+import { replayCsv, replayMetrics, sharedTime } from './replayMetrics.ts'
 import './runReplay.css'
 
-function number(value?: number) { return value === undefined ? 'Unavailable' : value.toLocaleString('en-US') }
+const ticket = (id?: string) => tickets.find(item => item.id === id)
+const crossAgent = (row: RunRow) => !!row.sourceId && ticket(row.sourceId)?.agent !== ticket(row.ticketId)?.agent
+const number = (value?: number) => value === undefined ? '—' : value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+const time = (value?: number) => value === undefined ? '—' : duration(value)
+const checks = (row: RunRow) => row.baselinePass && row.sharedPass
+
+function download(report: RunReport) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([replayCsv(report)], { type: 'text/csv;charset=utf-8' }))
+  link.download = 'solve-once-tickets.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+function Tickets({ report }: { report: RunReport }) {
+  const filters = [
+    ['All tickets', report.rows], ['Cross-agent', report.rows.filter(crossAgent)],
+    ['Missed repeats', report.rows.filter(row => !row.published && !row.sourceId)],
+    ['Failed checks', report.rows.filter(row => !checks(row))],
+  ] as const
+  const [filter, setFilter] = useState(0)
+  const [position, setPosition] = useState(0)
+  const entries = filters[filter][1]
+  const row = entries[position]
+  const subject = ticket(row.ticketId)!
+  const source = ticket(row.sourceId)
+  return <details className="rr-player">
+    <summary>Ticket replay · {report.rows.length}</summary>
+    <div className="rr-filter row between">
+      <select aria-label="Filter replay tickets" value={filter} onChange={event => {
+        setFilter(Number(event.target.value))
+        setPosition(0)
+      }}>
+        {filters.map(([name, rows], index) => <option key={name} value={index} disabled={!rows.length}>{name} ({rows.length})</option>)}
+      </select>
+      <div className="row rr-controls">
+        <button className="icon" aria-label="Previous ticket" disabled={!position} onClick={() => setPosition(position - 1)}><ChevronLeft size={17}/></button>
+        {position + 1} / {entries.length}
+        <button className="icon" aria-label="Next ticket" disabled={position + 1 === entries.length} onClick={() => setPosition(position + 1)}><ChevronRight size={17}/></button>
+      </div>
+    </div>
+    <div className="rr-path" role="group" aria-label="Choose ticket">
+      {entries.map((item, i) => <button key={item.ticketId} title={'#' + item.ticketId + ' · ' + ticket(item.ticketId)?.subject}
+        aria-label={'Ticket #' + item.ticketId} className={!checks(item) ? 'failed' : item.sourceId ? 'hit' : ''}
+        aria-current={position === i ? 'step' : undefined} onClick={() => setPosition(i)}/>)}
+    </div>
+    <div className="rr-subject" aria-live="polite">
+      <h3>#{row.ticketId} · {subject.subject}</h3>
+      <div className="row rr-agents">
+        {source ? <><Bot name={source.agent} size={23}/>{source.agent} · #{source.id}</> : row.published ? 'First encounter' : 'No verified match'}
+        <ArrowRight size={16}/><Bot name={subject.agent} size={23}/>{subject.agent}
+        {source && <span className="status good">{report.model ? 'Model skipped' : 'Verified reuse'}</span>}
+      </div>
+    </div>
+    <table className="rr-table"><thead><tr><th>Per ticket</th><th>Control</th><th>Shared</th></tr></thead>
+      <tbody>
+        <tr><th>Checks</th>{[row.baselinePass, row.sharedPass].map((ok, index) =>
+          <td key={index} className={ok ? '' : 'rr-fail'}>{ok ? 'Pass' : 'Fail'}</td>)}</tr>
+        {report.model && <tr><th>Model tokens</th><td>{number(row.usage?.totalTokens)}</td><td>{source ? '0' : number(row.usage?.totalTokens)}</td></tr>}
+        <tr><th>Time</th><td>{time(row.draftMs)}</td><td>{time(sharedTime(row))}</td></tr>
+      </tbody>
+    </table>
+    <div className="rr-trace">
+      <span>Search {time(row.searchMs)}</span>
+      {report.model && <span>Generation {time(row.draftMs)}{source && ' (control only)'}</span>}
+      {row.published && <span>Write {time(row.writeMs)}</span>}
+      <span>{row.counts.memory} memory · {row.counts.knowledge} knowledge · {row.counts.conversations} conversation hits</span>
+      {row.usage && <span>{number(row.usage.inputTokens)} in · {number(row.usage.outputTokens)} out
+        {row.usage.reasoningTokens !== undefined && ' (includes ' + number(row.usage.reasoningTokens) + ' reasoning)'}</span>}
+      {row.matchedGuide && <span>Draft copied the guide</span>}
+    </div>
+  </details>
+}
 
 export function RunReplay({ report, clear, bundled = false }: { report: RunReport; clear: () => void; bundled?: boolean }) {
-  const [position, setPosition] = useState(0)
-  const replayId = useId()
-  useEffect(() => { setPosition(0) }, [report])
-  const summary = runSummary(report.rows)
-  const guideObservations = report.rows.filter(row => row.matchedGuide !== undefined)
-  const guideMatches = guideObservations.filter(row => row.matchedGuide).length
-  const index = Math.min(position, Math.max(0, report.rows.length - 1))
-  const row = report.rows[index]
-  const ticket = tickets.find(ticket => ticket.id === row?.ticketId)
-  const source = tickets.find(ticket => ticket.id === row?.sourceId)
-  const hit = row?.sourceId !== undefined
-  const sharedTime = (item: RunReport['rows'][number]) => item.searchMs + (report.model && item.sourceId === undefined ? item.draftMs ?? 0 : 0) + (item.writeMs ?? 0)
-  const phases = [
-    { label: 'First encounters', rows: report.rows.filter(row => row.published) },
-    { label: 'Repeat encounters', rows: report.rows.filter(row => !row.published) },
-  ].map(phase => {
-    const totals = runSummary(phase.rows)
-    const count = phase.rows.length
-    const generations = report.model ? totals.actualCalls - totals.avoidedCalls : 0
-    return {
-      ...phase,
-      tokens: report.model && count && totals.sharedTokens !== undefined ? totals.sharedTokens / count : undefined,
-      operations: count ? (totals.searches + totals.writes + generations) / count : undefined,
-      time: count ? phase.rows.reduce((total, item) => total + sharedTime(item), 0) / count : undefined,
-      searches: count ? totals.searches / count : 0,
-      writes: count ? totals.writes / count : 0,
-      generations: count ? generations / count : 0,
-    }
-  })
-  const tokensAvailable = summary.baselineTokens !== undefined && summary.sharedTokens !== undefined
-  const reduction = summary.baselineTokens && summary.sharedTokens !== undefined && summary.sharedTokens < summary.baselineTokens
-    ? (100 * (1 - summary.sharedTokens / summary.baselineTokens)).toFixed(1) + '% fewer tokens'
-    : 'Input + output'
-  const repeats = summary.tickets - summary.writes
-  const bars = report.model ? [
-    { label: 'Control', value: summary.baselineTokens },
-    { label: 'Shared workflow', value: summary.sharedTokens },
+  const { rows, model } = report
+  const total = runSummary(rows)
+  const { first, repeat, all } = replayMetrics(report)
+  const withGuideCheck = rows.filter(row => row.matchedGuide !== undefined)
+  const saved = total.baselineTokens && total.sharedTokens !== undefined
+    ? (100 * (1 - total.sharedTokens / total.baselineTokens)).toFixed(1) + '%' : undefined
+  const bars: [string, number | undefined][] = model ? [
+    ['Control', total.baselineTokens], ['Shared', total.sharedTokens],
   ] : [
-    { label: 'Same agent', value: summary.hits - summary.crossAgent },
-    { label: 'Different agent', value: summary.crossAgent },
-    { label: 'No verified match', value: repeats - summary.hits },
+    ['Same agent', total.hits - total.crossAgent], ['Cross-agent', total.crossAgent], ['Missed', repeat.count - total.hits],
   ]
-  const maximum = report.model ? Math.max(summary.baselineTokens ?? 0, summary.sharedTokens ?? 0, 1) : repeats
-  const player = useRef<HTMLElement>(null)
-  const firstHandoff = report.rows.findIndex(item => item.sourceId &&
-    tickets.find(t => t.id === item.sourceId)?.agent !== tickets.find(t => t.id === item.ticketId)?.agent)
-  const avgDraft = report.rows.reduce((sum, item) => sum + (item.draftMs ?? 0), 0) / summary.tickets
-  const avgShared = report.rows.reduce((sum, item) => sum + sharedTime(item), 0) / summary.tickets
-
+  const maximum = Math.max(...bars.map(([, value]) => value ?? 0), 1)
+  const avgControl = rows.reduce((acc, row) => acc + (row.draftMs ?? 0), 0) / all.count
   return <section className="run-replay" aria-label={bundled ? 'Recorded evaluation replay' : 'Imported evaluation replay'}>
-    <header className="rr-header">
-      <div className="rr-heading"><span className="rr-eyebrow"><LockKeyhole size={12}/>{bundled ? 'Recorded session' : 'Read-only imported replay'}</span><h2>Evaluation replay</h2><p>Compare first encounters with repeat tickets.</p></div>
-      <button className="secondary" onClick={clear}><X size={15}/>Clear report</button>
-    </header>
-    <div className="rr-provenance"><div className="row">
-      <span className="rr-source">{report.meko ? <Cloud size={14}/> : <HardDrive size={14}/>} {report.meko ? 'Live Meko' : 'Local store'}</span>
-      <span className="rr-source">{report.model ? <Sparkles size={14}/> : <FileText size={14}/>} {report.model ? 'Model' : 'Guide'}</span>
-    </div><span>{bundled ? 'Bundled · self-reported' : 'Imported · self-reported'}</span></div>
-
-    <div className="rr-metrics">
-      <div className="rr-metric"><span className="rr-metric-icon">{report.model ? <Sparkles size={18}/> : <Database size={18}/>}</span>
-        <small>{report.model ? 'Actual model calls' : 'Reviewed fixes'}</small>
-        <strong>{report.model ? summary.actualCalls : summary.writes}</strong>
-        <p>{report.model ? 'Including control drafts' : 'One per issue family'}</p></div>
-      <div className="rr-metric rr-metric-teal"><span className="rr-metric-icon"><Layers3 size={18}/></span>
-        <small>Verified reuses</small><strong>{summary.hits}<span> / {repeats}</span></strong><p>Repeat tickets</p></div>
-      <div className="rr-metric"><span className="rr-metric-icon"><GitBranch size={18}/></span>
-        <small>{report.model ? 'Potential calls avoided' : 'Cross-agent reuses'}</small>
-        <strong>{report.model ? summary.avoidedCalls : summary.crossAgent}</strong>
-        <p>{report.model ? 'Shared workflow vs. control' : 'A different agent replied'}</p></div>
-    </div>
-
-    <div className="rr-comparison">
-      <section className="rr-tokens" aria-labelledby={replayId + '-tokens'}>
-        <div className="rr-section-title"><h3 id={replayId + '-tokens'}>{report.model ? 'Model token totals' : 'Repeat ticket outcomes'}</h3>
-          <span className="rr-subtle">{report.model ? reduction : repeats + (repeats === 1 ? ' repeat' : ' repeats')}</span></div>
-        {bars.map(({ label, value }, i) => <div className={'rr-token-row ' + (i === 1 ? 'rr-shared' : 'rr-control')} key={label}>
-          <div><span>{label}</span><strong>{number(value)}</strong></div>
-          <div className={'rr-token-track' + (value === undefined ? ' rr-unavailable' : '')}><span style={{ width: 100 * (value ?? 0) / maximum + '%' }}/></div>
-        </div>)}
-        {report.model && <div className="rr-operation-detail">
-          <div><b>Control time / ticket</b><span>{duration(avgDraft)}</span></div>
-          <div><b>Shared time / ticket</b><span>{duration(avgShared)}</span></div>
-        </div>}
-        <p className="rr-note">{report.model
-          ? (tokensAvailable ? 'Shared totals exclude drafts generated only for the control.' : 'Token totals require usage for every draft.') + ' Time compares generation alone with search, any generation and writes on the same tickets.'
-          : 'Guide-only run. No model calls were made. Run the local benchmark to compare context tokens.'}</p>
-        {firstHandoff >= 0 && <button className="text-button rr-jump" onClick={() => {
-          setPosition(firstHandoff)
-          player.current?.focus({ preventScroll: true })
-          player.current?.scrollIntoView({ block: 'start' })
-        }}>View a cross-agent handoff<ArrowRight size={15}/></button>}
-      </section>
-      <section className="rr-times rr-phase-comparison" aria-labelledby={replayId + '-times'}><div className="rr-section-title"><h3 id={replayId + '-times'}>First vs repeat</h3><span className="rr-subtle">Shared workflow · average / ticket</span></div>
-        <table className="rr-phase-table"><thead><tr><th scope="col">Per ticket</th>{phases.map(phase => <th scope="col" key={phase.label}>{phase.label === 'First encounters' ? 'First' : 'Repeat'}<small>{phase.rows.length} {phase.rows.length === 1 ? 'ticket' : 'tickets'}</small></th>)}</tr></thead>
-          <tbody>{([
-            ['Model tokens', 'tokens'], ['Service operations', 'operations'], ['Measured time', 'time'],
-          ] as const).map(([label, field]) => {
-            if (!report.model && field === 'tokens') return null
-            const maximum = Math.max(...phases.map(phase => phase[field] ?? 0)) || 1
-            return <tr key={field}><th scope="row">{label}</th>{phases.map(phase => {
-              const value = phase[field]
-              return <td key={phase.label}><strong>{value === undefined ? 'Unavailable' : field === 'time' ? duration(value) : value.toLocaleString('en-US', { maximumFractionDigits: 2 })}</strong>
-                <span className={'rr-phase-bar' + (value === undefined ? ' rr-unavailable' : '')}><span style={{ width: value === undefined ? '0%' : 100 * value / maximum + '%' }}/></span></td>
-            })}</tr>
-          })}</tbody>
-        </table>
-        <div className="rr-operation-detail">{phases.map(phase => <div key={phase.label}><b>{phase.label === 'First encounters' ? 'First' : 'Repeat'} ops / ticket</b><span>{phase.rows.length ? <>{number(phase.searches)} search · {number(phase.writes)} write{report.model && <> · {number(phase.generations)} model</>}</> : 'Unavailable'}</span></div>)}</div>
-        <p className="rr-note">Operations count searches, writes{report.model ? ' and shared model calls' : ''}. Timing excludes control-only drafts, local CPU and review. First and repeat groups contain different tickets.</p>
-      </section>
-    </div>
-
-    <div className="rr-observations" aria-label="Run observations">
-      <div><Search size={16}/><strong>{summary.searches}</strong><span>searches</span></div>
-      <div><Database size={16}/><strong>{summary.writes}</strong><span>writes</span></div>
-      {report.model
-        ? <div><GitBranch size={16}/><strong>{summary.crossAgent}</strong><span>cross-agent hits</span></div>
-        : <div><Search size={16}/><strong>{duration(summary.avgSearchMs)}</strong><span>average search</span></div>}
-      <div><CircleCheck size={16}/><strong>{summary.tickets ? Math.round(100 * summary.sharedPass / summary.tickets) + '%' : 'Unavailable'}</strong><span>shared checks passed</span></div>
-    </div>
-    <div className="rr-method"><FileCheck2 size={17}/><p>Recorded checks passed on <b>{summary.baselinePass}/{summary.tickets}</b> control tickets and <b>{summary.sharedPass}/{summary.tickets}</b> shared tickets. New reports check English instructions, key limits and issue IDs. Older reports use fixed phrases. Valid paraphrases can fail.{guideObservations.length > 0 && ` ${guideMatches} of ${guideObservations.length} model drafts repeated the guide verbatim.`}</p></div>
-
-    <section ref={player} tabIndex={-1} className="rr-player" aria-labelledby={replayId + '-title'}>
-      <div className="rr-player-heading"><div><span className="rr-eyebrow">TICKET BY TICKET</span><h3 id={replayId + '-title'}>Follow the handoff</h3></div>
-        <div className="rr-player-controls"><button className="secondary rr-step-button" disabled={index === 0 || !row} onClick={() => setPosition(index - 1)} aria-label="Previous ticket"><ChevronLeft size={17}/></button>
-          <span aria-live="polite">{row ? index + 1 : 0} <span>/ {report.rows.length}</span></span>
-          <button className="secondary rr-step-button" disabled={!row || index === report.rows.length - 1} onClick={() => setPosition(index + 1)} aria-label="Next ticket"><ChevronRight size={17}/></button></div>
+    <header className="rr-header row between">
+      <span>{bundled ? 'Recorded' : 'Imported'} · {model ? 'Model' : 'Guide'} · {report.meko ? 'Meko' : 'Local memory'}</span>
+      <div className="row">
+        <button className="text-button" onClick={() => download(report)}><Download size={15}/>CSV</button>
+        <button className="icon" onClick={clear} aria-label="Clear report" title="Clear report"><X size={16}/></button>
       </div>
-      <div className="rr-progress" aria-label="Choose a ticket">{report.rows.map((item, itemIndex) => <button key={item.ticketId} aria-label={`Ticket ${itemIndex + 1}, #${item.ticketId}`}
-        aria-current={itemIndex === index ? 'step' : undefined} className={item.sourceId ? 'rr-progress-hit' : ''} onClick={() => setPosition(itemIndex)}/>)}</div>
-      {row ? <>
-        <div className="rr-ticket-heading"><div><span className="rr-ticket-id">#{row.ticketId}</span><span className={'status ' + (hit ? 'good' : 'muted')}>{hit ? 'Verified reuse' : row.published ? 'First encounter' : 'Memory miss'}</span></div><h3>{ticket?.subject ?? 'Synthetic support ticket'}</h3></div>
-        <div className="rr-handoff">
-          <div className="rr-actor">{source ? <Bot name={source.agent} size={34}/> : <span className="rr-guide-icon"><FileText size={20}/></span>}<div><small>{hit ? 'APPROVED SOURCE' : 'REFERENCE'}</small><strong>{source ? `${source.agent} · #${source.id}` : 'Orbit guide'}</strong><p>{source?.subject ?? 'Fixed, reviewed manual solution'}</p></div></div>
-          <span className="rr-handoff-arrow"><ArrowRight size={20}/></span>
-          <div className="rr-actor">{ticket && <Bot name={ticket.agent} size={34}/>}<div><small>RESPONDING AGENT</small><strong>{ticket?.agent ?? 'Demo agent'} · #{row.ticketId}</strong><p>{hit ? source?.agent !== ticket?.agent ? 'Cross-agent handoff' : 'Same-agent reuse' : 'Investigates the issue'}</p></div></div>
-        </div>
-        <ol className="rr-timeline">
-          <li><span className="rr-event-icon"><Search size={17}/></span><div><div className="rr-event-heading"><h4>Search {report.meko ? 'Meko' : 'local store'}</h4><b>{duration(row.searchMs)}</b></div><p>{row.counts.memory} memory · {row.counts.knowledge} knowledge · {row.counts.conversations} conversation results</p><small>{hit ? 'Exact approved source record verified.' : 'No exact approved source record verified.'}</small></div></li>
-          <li className={hit ? 'rr-event-verified' : ''}><span className="rr-event-icon">{hit ? <Check size={18}/> : report.model ? <Sparkles size={17}/> : <FileText size={17}/>}</span><div><div className="rr-event-heading"><h4>{hit ? 'Reuse verified manual solution' : report.model ? 'Draft once for both workflows' : 'Prepare guide solution'}</h4><b>{hit ? report.model ? 'Model skipped' : 'Verified reuse' : report.model && row.draftMs !== undefined ? duration(row.draftMs) : 'Local guide'}</b></div><p>{hit ? 'Uses the approved manual solution without a model request.' : report.model ? 'Both workflows share one model draft.' : 'Uses the Orbit guide without a model request.'}</p>
-            {!hit && report.model && <small>{row.usage ? `${number(row.usage.inputTokens)} input + ${number(row.usage.outputTokens)} output = ${number(row.usage.totalTokens)} model tokens${row.usage.reasoningTokens !== undefined ? ` · ${number(row.usage.reasoningTokens)} reasoning tokens included in output` : ''}` : 'Token usage unavailable.'}</small>}</div></li>
-          {row.published && <li><span className="rr-event-icon"><Database size={17}/></span><div><div className="rr-event-heading"><h4>Approve manual solution and write</h4><b>{row.writeMs === undefined ? 'Unavailable' : duration(row.writeMs)}</b></div><p>Writes the fixed original guide solution. Raw model output is not saved.</p></div></li>}
-        </ol>
-        <div className="rr-ticket-footer"><span className="row"><CircleCheck size={15}/>Shared answer check <b>{row.sharedPass ? 'Pass' : 'Fail'}</b></span><span>Shared measured time <strong>{duration(sharedTime(row))}</strong></span></div>
-        {report.model && <div className="rr-control-detail"><span className="rr-control-label">CONTROL WORKFLOW</span><p>{hit ? 'This draft ran only for the control. Its time and tokens are excluded from shared totals.' : 'Both workflows share this draft. It counts as one actual call.'}{row.matchedGuide !== undefined && (row.matchedGuide ? ' Model draft repeated the guide verbatim.' : ' Model draft wording differed from the guide.')}</p><div><span>Generation <b>{row.draftMs === undefined ? 'Unavailable' : duration(row.draftMs)}</b></span><span>Tokens <b>{number(row.usage?.totalTokens)}</b></span><span>Phrase check <b>{row.baselinePass ? 'Pass' : 'Fail'}</b></span></div></div>}
-      </> : <p className="rr-empty">No ticket observations are available in this report.</p>}
-    </section>
-    <p className="rr-disclaimer"><LockKeyhole size={13}/>Viewing this report makes no service requests and leaves the inbox unchanged.
-      {report.model && ' Control drafts counted toward actual usage. Potential calls avoided describe the shared workflow alone.'}</p>
+    </header>
+    <div className="rr-metrics">
+      <div><span>Verified reuse</span><strong>{total.hits}<small> / {repeat.count}</small></strong></div>
+      <div><span>Cross-agent</span><strong>{total.crossAgent}</strong></div>
+      <div><span>{model ? 'Tokens saved' : 'Fixes saved'}</span><strong>{model ? saved ?? '—' : total.writes}</strong></div>
+      <div><span>Shared checks</span><strong>{total.sharedPass}<small> / {total.tickets}</small></strong></div>
+    </div>
+    <div className="rr-comparison">
+      <section>
+        <h3>{model ? 'Model tokens' : 'Repeat tickets'}</h3>
+        {bars.map(([label, value]) => <div className="rr-bar" key={label}>
+          <div className="row between">{label}<b>{number(value)}</b></div>
+          <div><i style={{ width: 100 * (value ?? 0) / maximum + '%' }}/></div>
+        </div>)}
+        {model && <div className="rr-deltas">
+          <div className="row between">Calls <b>{total.actualCalls} → {all.calls}</b></div>
+          <div className="row between">Avg. time <b>{time(avgControl)} → {time(all.avgMs)}</b></div>
+          <div className="row between">Checks passed <b>{total.baselinePass} → {total.sharedPass}</b></div>
+        </div>}
+      </section>
+      <section>
+        <h3>First vs. repeat</h3>
+        <table className="rr-table">
+          <thead><tr><th>Per ticket</th><th>First ({first.count})</th><th>Repeat ({repeat.count})</th></tr></thead>
+          <tbody>
+            {model && <tr><th>Model tokens</th><td>{number(first.avgTokens)}</td><td>{number(repeat.avgTokens)}</td></tr>}
+            <tr><th>Service calls</th><td>{number(first.avgOps)}</td><td>{number(repeat.avgOps)}</td></tr>
+            <tr><th>Avg. time</th><td>{time(first.avgMs)}</td><td>{time(repeat.avgMs)}</td></tr>
+            <tr><th>P90 time</th><td>{time(first.p90Ms)}</td><td>{time(repeat.p90Ms)}</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+    <Tickets report={report}/>
+    <details className="insight-method"><summary>Method and usage</summary>
+      <p>Self-reported · {report.recordedAt ? report.recordedAt.slice(0, 10) + ' UTC · ' : ''}
+        {report.method ?? 'Scoring version unrecorded'}. English rule checks can miss valid paraphrases.</p>
+      <p>{total.searches} searches and {total.writes} writes.
+        {model ? ' The run made ' + total.actualCalls + ' model calls including ' + total.avoidedCalls + ' control-only drafts. Shared totals exclude those drafts.' : ' This run used the guide without model calls.'}
+        {withGuideCheck.length > 0 && ' ' + withGuideCheck.filter(row => row.matchedGuide).length + ' of ' + withGuideCheck.length + ' drafts repeated the guide verbatim.'}</p>
+      <p>Control time covers generation. Shared time includes search, any generation and writes. The phase table compares different tickets in the shared workflow. P90 is the 90th percentile of individual ticket times. Review time is excluded.</p>
+      <p>Only the original reviewed procedure was published. The replay omits prompts and replies. A dash means unavailable.</p>
+    </details>
   </section>
 }
