@@ -3,6 +3,8 @@ import test from 'node:test'
 import { runComparison } from '../tools/compare.ts'
 import type { RunProgress } from '../tools/progress.ts'
 import { articles, tickets } from '../src/data.ts'
+import { ModelRequestError } from '../src/modelFailure.ts'
+import { createModelClient } from '../tools/model.ts'
 
 const env = {
   LLM_API_KEY: 'OFFLINE_MODEL_SECRET', LLM_MODEL: 'offline-model', LLM_BASE_URL: 'https://offline.invalid/v1',
@@ -82,6 +84,55 @@ test('a failed control generation preserves attempted usage without inventing re
   assert.equal(h.calls.generations, 2)
   assert.equal(h.calls.reports, 0)
 })
+
+for (const style of ['chat', 'responses']) {
+  for (const failureAt of [1, 2]) {
+    test(`${style} preserves known output-limit usage and leaves missing or invalid usage unknown at generation ${failureAt}`, async t => {
+      t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network attempt.') })
+      const providerUsage = style === 'responses'
+        ? { input_tokens: 8, output_tokens: 2, total_tokens: 10, output_tokens_details: { reasoning_tokens: 1 } }
+        : { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10, completion_tokens_details: { reasoning_tokens: 1 } }
+      for (const supplied of [providerUsage, undefined, { ...providerUsage, total_tokens: 999 }]) {
+        const known = supplied === providerUsage
+        const h = harness()
+        const transport: typeof fetch = async () => {
+          h.calls.generations++
+          const failed = h.calls.generations === failureAt
+          const text = failed ? 'PRIVATE_PARTIAL_ANSWER' : articles[0].fix
+          const answer = style === 'responses'
+            ? {
+                status: failed ? 'incomplete' : 'completed',
+                ...(failed && { incomplete_details: { reason: 'max_output_tokens' } }),
+                output: [{ type: 'message', role: 'assistant', status: failed ? 'incomplete' : 'completed', content: [{ type: 'output_text', text }] }],
+              }
+            : { choices: [{ finish_reason: failed ? 'length' : 'stop', message: { role: 'assistant', content: text } }] }
+          return new Response(JSON.stringify({ ...answer, usage: failed ? supplied : providerUsage }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        await assert.rejects(runComparison(live, { ...env, LLM_API_STYLE: style }, {
+          ...h.overrides, createModel: settings => createModelClient(settings, transport),
+        }), error => {
+          assert.ok(error instanceof ModelRequestError)
+          assert.match(error.message, /model request failed.*output limit/)
+          assert.deepEqual(error.usage, known ? { ...usage, reasoningTokens: 1 } : undefined)
+          assert.ok(!error.message.includes('PRIVATE_PARTIAL_ANSWER'))
+          return true
+        })
+        const accounted = failureAt - 1 + Number(known)
+        assert.equal(h.last().status, 'failed')
+        assert.equal(h.last().failureStage, failureAt === 1 ? 'generation' : 'control')
+        assert.equal(h.last().completed, failureAt - 1)
+        assert.deepEqual(h.last().usage, {
+          inputTokens: 8 * accounted, outputTokens: 2 * accounted, totalTokens: 10 * accounted, unknown: known ? 0 : 1,
+        })
+        assert.deepEqual(h.last().attempts, { searches: failureAt, writes: failureAt - 1, generations: failureAt })
+        assert.equal(h.calls.generations, failureAt)
+        assert.equal(h.calls.writes, failureAt - 1)
+        assert.equal(h.calls.reports, 0)
+        assert.ok(!JSON.stringify(h.snapshots).includes('PRIVATE_PARTIAL_ANSWER'))
+      }
+    })
+  }
+}
 
 test('successful live comparisons retain complete reports and finish the progress state', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network attempt.') })

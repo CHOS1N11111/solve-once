@@ -70,7 +70,11 @@ Copy [.env.example](.env.example) to the ignored `.env.local` file or set proces
 | --- | --- |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Provider base ending in `/v1`, model ID and bearer key. HTTPS is required outside loopback. |
 | `LLM_API_STYLE` | `chat` for [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) or `responses` for the [Responses API](https://developers.openai.com/api/docs/quickstart). |
-| `LLM_CHAT_TOKEN_FIELD` | Defaults to `max_completion_tokens`. Select `max_tokens` for providers that require it. Each request sets a 512-token output limit. |
+| `LLM_CHAT_TOKEN_FIELD` | Defaults to `max_completion_tokens`. Select `max_tokens` for providers that require it. |
+| `LLM_REASONING_EFFORT` | Leave blank for the provider default or choose a supported level from `low`, `medium`, `high`, `xhigh` and `max`. The adapter sends `reasoning.effort` for Responses and `reasoning_effort` for Chat Completions. |
+| `LLM_MAX_OUTPUT_TOKENS` | Output budget per request, 64–8,192 tokens. Defaults to 512. Allow room for reasoning when the model counts it toward the limit. |
+| `LLM_TIMEOUT_MS` | Request timeout, 1,000–75,000 ms. Defaults to 30,000. |
+| `LLM_DESK_CHECKS` | Optional for a model-enabled inbox with local memory. Set 1–1,000 to allow that many searches, local writes and model requests each per server session. Leave blank for the two-ticket demo. Automated comparisons and Meko sessions keep their own limits. |
 | `MEKO_API_KEY`, `MEKO_DATAPACK_ID` | [Meko API key](https://docs.mekodata.ai/use-meko/api-keys/) and a dedicated test datapack. Iris and Theo use distinct agent IDs within the same account. |
 | `MEKO_FREE_SEARCHES`, `MEKO_FREE_WRITES` | Whole numbers of remaining free operations verified manually before each run. Missing, invalid or insufficient values block startup. |
 
@@ -91,10 +95,13 @@ These commands print a checklist without contacting either service. Omit `--mode
 
 After checking the plan, append `--confirm-live` to the chosen command to enable the requested services. Automated runs start immediately. The interactive desk binds to loopback and waits for explicit actions. Reloading or resetting the inbox leaves server counters intact. Service errors stop a session without an automatic retry.
 
+To try a model with local memory, build the app and preview the session with `npm run desk -- --model`. Start it with `npm run desk -- --model --confirm-live`, open [ticket #1047](http://127.0.0.1:4175/?desk=1#inbox/1047) and confirm the context check. Opening the page alone makes no model request. Searches and writes stay local.
+
 ### What leaves the inbox
 
 - **Check context** previews the ticket subject and message before any external search. The [Meko MCP adapter](https://docs.mekodata.ai/reference/mcp-server/) discovers the tool schemas and calls `context_search`. Only the exact, active reviewed record in the memory bucket qualifies for reuse. Knowledge and conversation hits contribute counts only.
 - A verified match skips generation. On a miss, an enabled model receives the subject, message and approved steps from the workspace or guide. Review the result, switch to the original text or edit it. Raw retrieved passages, profile fields and internal notes stay out of the prompt.
+- When a model adapts the reply, review **Reusable steps** separately before sharing. The field starts with the guide or reviewed fix. Keep details such as a customer's file size in the reply. A personalized reply leaves an existing fix unchanged unless you explicitly submit revised steps for comparison.
 - **Publish to Meko** previews the fix and its provenance before calling `memory_add`. Approval alone only updates the workspace. Expired, disputed and withdrawn fixes cannot be published. The preview includes specialist conditions and exclusions for newly taught issues. Later reviews block obsolete versions through the local approval store without deleting remote records.
 
 The local Node desk keeps its index in memory until shutdown. A Meko-enabled desk stores approval fingerprints under the ignored `.approvals/` directory, scoped by hashed datapack and issue IDs. After a restart it needs the same approval directory and datapack for independent retrieval. The server checks local storage before writing to Meko. A successful remote write can still outlive a failed local registration. Desktop review actions withdraw only the matching digest and consume no search, write or generation allowance. Use one desk process per approval directory.
@@ -114,9 +121,9 @@ Both commands above are offline. The first follows Theo on #1024 and Iris on #10
 
 When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. **Actual model calls** includes those control requests. **Potential calls avoided** describes the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. The independent English action checks can reject valid paraphrases.
 
-Confirmed service comparisons create a local `reports/progress-*.json` snapshot. It records phase, completed tickets, attempted operations and reported token totals. A pending or unreported generation counts as unknown usage. The snapshot excludes prompts, answers and credentials. Inspect it after an interruption before planning another run. It cannot resume an interrupted run or determine provider billing.
+Confirmed service comparisons create a local `reports/progress-*.json` snapshot. It records phase, completed tickets, attempted operations and reported token totals. A pending or unreported generation counts as unknown usage. A truncated draft is discarded, but its reported usage still counts. The snapshot excludes prompts, answers and credentials. Inspect it after an interruption before planning another run. It cannot resume an interrupted run or determine provider billing.
 
-Open [Insights](http://127.0.0.1:5173/#insights) and choose **Import report** to replay the resulting `reports/session-*.json`. Compare first and repeat tickets by search, generation and write time, operation count and model tokens. Step through the sources to distinguish verified matches from misses. Imported data is self-reported.
+Open [Insights](http://127.0.0.1:5173/#insights) and choose **Import report** to replay the resulting `reports/session-*.json`. Compare first and repeat tickets by search, generation and write time, operation count and model tokens. Reasoning tokens, when reported, are already included in output. The replay can show whether each draft reproduced the guide verbatim without storing the draft text. Imported data is self-reported.
 
 ### Build a static demo with a recorded run
 

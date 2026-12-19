@@ -3,11 +3,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { approvedVersion, checkedText, createAssistant, draftAction, promptFor } from '../src/assist.ts'
 import { localStore, matchesFixture } from '../src/benchmark.ts'
 import { tickets } from '../src/data.ts'
+import { ModelRequestError } from '../src/modelFailure.ts'
 import { parseRunReport, runSummary, type RunReport, type RunRow } from '../src/runReport.ts'
 import { emptyWorkspace, match, resolveTicket } from '../src/workspace.ts'
 import { connectionPlan, describePlan } from './connections.ts'
 import { connectMeko } from './meko.ts'
-import { createModelClient, type ModelClient } from './model.ts'
+import { createModelClient, type ModelClient, type ModelUsage } from './model.ts'
 import { createProgressWriter, type ProgressPhase, type RunProgress } from './progress.ts'
 
 type Dependencies = {
@@ -72,6 +73,7 @@ export async function runComparison(
   let searchMs: number | undefined
   let writeMs: number | undefined
   let draftMs: number | undefined
+  let modelFailure: ModelRequestError | undefined
   let session: ReturnType<typeof createAssistant> | undefined
   try {
     const provider = plan.model ? (overrides.createModel ?? createModelClient)(env) : undefined
@@ -81,21 +83,31 @@ export async function runComparison(
         if (++calls > plan.limits.generations) throw new Error('Model limit reached.')
         progress.attempts.generations++
         progress.usage.unknown++
+        let usageRecorded = false
+        const recordUsage = (tokens: ModelUsage | undefined) => {
+          if (!tokens || usageRecorded) return
+          progress.usage.inputTokens += tokens.inputTokens
+          progress.usage.outputTokens += tokens.outputTokens
+          progress.usage.totalTokens += tokens.totalTokens
+          progress.usage.unknown--
+          usageRecorded = true
+        }
         await checkpoint(generationPhase)
         try {
           const started = performance.now()
           const answer = await provider.generate(instructions, input)
           draftMs = performance.now() - started
-          if (answer.usage) {
-            progress.usage.inputTokens += answer.usage.inputTokens
-            progress.usage.outputTokens += answer.usage.outputTokens
-            progress.usage.totalTokens += answer.usage.totalTokens
-            progress.usage.unknown--
-          }
+          recordUsage(answer.usage)
           await checkpoint(generationPhase)
           return answer
         }
-        catch { throw new Error('Model generation failed. No retry was attempted.') }
+        catch (error) {
+          if (error instanceof ModelRequestError) {
+            recordUsage(error.usage)
+            modelFailure = error
+          }
+          throw modelFailure ?? new Error('Model generation failed. No retry was attempted.')
+        }
       },
     }
     const connect = overrides.connect ?? connectMeko
@@ -134,7 +146,7 @@ export async function runComparison(
         await checkpoint('ticket')
         const prior = state.memories.find(m => m.articleId === article.id)
         const { result } = await session.run(draftAction(ticket))
-        if (result?.action !== 'draft') throw new Error('The comparison draft failed.')
+        if (result?.action !== 'draft') throw modelFailure ?? new Error('The comparison draft failed.')
         const hit = result.source === 'verified'
         const passed = matchesFixture(ticket, article.id, result.fix)
         const row: RunRow = {
@@ -150,11 +162,14 @@ export async function runComparison(
           const answer = await model.generate(prompt.instructions, prompt.input)
           row.draftMs = draftMs ?? performance.now() - start
           row.usage = answer.usage
-          row.baselinePass = matchesFixture(ticket, article.id, checkedText(answer.text))
+          const control = checkedText(answer.text, answer.usage)
+          row.baselinePass = matchesFixture(ticket, article.id, control)
+          row.matchedGuide = control === article.fix
           generationPhase = 'generation'
         } else if (result.generated) {
           row.draftMs = draftMs ?? result.modelMs
           row.usage = result.usage
+          row.matchedGuide = result.fix === article.fix
         }
         if (!prior) {
           // Only the reviewed fixture guide can become evidence for a later ticket.
@@ -166,6 +181,9 @@ export async function runComparison(
         rows.push(row)
         progress.completed = rows.length
         await checkpoint('ticket')
+        if (persist && !injected) {
+          output(`Completed ${progress.completed}/${progress.total} · #${ticket.id} · ${hit ? 'verified reuse' : 'first draft or fallback'} · ${progress.attempts.generations} model requests`)
+        }
       }
     } finally { await session.close() }
     await checkpoint('validation')
@@ -193,5 +211,8 @@ export async function runComparison(
 
 if (import.meta.main) {
   try { await runComparison(process.argv.slice(2)) }
-  catch { console.error('Comparison stopped. Check flags, configuration and service limits before starting a new run.'); process.exitCode = 1 }
+  catch (error) {
+    console.error(error instanceof ModelRequestError ? error.message : 'Comparison stopped. Check flags, configuration and service limits before starting a new run.')
+    process.exitCode = 1
+  }
 }

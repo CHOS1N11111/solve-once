@@ -31,8 +31,14 @@
 .lesson-pass { color: var(--green) }
 .lesson-hint { color: #884515 }
 .private-reuse { display: block; margin-top: 12px }
+.shared-steps { margin-top: 13px; padding: 13px; background: #f7f7fc; border: 1px solid #e7e6f2; border-radius: 10px }
+.shared-steps label, .shared-steps summary { color: var(--body); font-size: 13px; font-weight: 600 }
+.shared-steps small { display: block; margin-top: 6px; line-height: 1.55 }
+.draft-inner .shared-steps textarea, .shared-steps p { display: block; margin-top: 8px; line-height: 1.55; font-weight: 425; font-size: 13px }
+.draft-inner .shared-steps textarea { field-sizing: content; min-height: 4.5em; max-height: 45dvh }
+.shared-steps p { white-space: pre-wrap; overflow-wrap: anywhere }
 @media (max-width: 720px) {
-  .lesson-fields input, .draft-inner .lesson-fields textarea { font-size: 16px }
+  .lesson-fields input, .draft-inner .lesson-fields textarea, .draft-inner .shared-steps textarea { font-size: 16px }
   .handoff-intro .secondary { font-size: 12px; padding-inline: 10px; min-height: 33px }
 }
 .modal-body .review-preview { background: #f6f7fb; padding: 13px; border-radius: 8px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; max-height: 28dvh; overflow-y: auto }

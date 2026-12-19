@@ -189,6 +189,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
   const [lesson, setLesson] = useState<Lesson>()
   const [checked, setChecked] = useState<DraftResult>()
   const [body, setBody] = useState(fix)
+  const [steps, setSteps] = useState(fix)
   const [beforeEdit, setBeforeEdit] = useState(fix)
   const [editing, setEditing] = useState(!fix)
   const [reason, setReason] = useState('')
@@ -202,8 +203,11 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
   const note = state.escalations[ticket.id]
   const conflict = decision.reason === 'conflict'
   const unknown = !article && !decision.reason && !checked
+  const tailored = Boolean(checked?.generated && fix && body.trim() !== fix)
   const changing = Boolean(article && !checked?.independent && !conflict && decision.reason !== 'translation' && (!memory || body.trim() !== fix))
-  const share = Boolean(lesson) || (changing && (choice ?? shareDefault))
+  const share = Boolean(lesson) || (changing && (choice ?? (tailored && memory ? false : shareDefault)))
+  const separateSteps = tailored && share
+  const incompleteSteps = separateSteps && (!steps.trim() || Boolean(memory && steps.trim() === fix))
   const next = done && [...state.extra, ...tickets].find(t => {
     if (state.resolved[t.id] || !article || ticket.agent === t.agent) return false
     return investigate(t, state.memories).article?.id === article.id
@@ -230,7 +234,9 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
           return
         }
       }
-      const revised = resolveTicket(state, ticket, body, share, { lifetimeDays, lesson })
+      const revised = resolveTicket(state, ticket, body, share, {
+        lifetimeDays, lesson, reusableFix: separateSteps ? steps : undefined,
+      })
       if (checked && trace) {
         const { fix: _draftText, ...metadata } = checked
         const reply = revised.resolved[ticket.id]
@@ -283,14 +289,24 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
         }}/>}
         {!done && checked?.independent && <small className="private-reuse">This approval records the reply only. The published fix stays unchanged.</small>}
         {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
-          {memory ? 'Submit this revision for comparison' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}
+          {memory ? 'Submit a revision for comparison' : tailored ? 'Save reusable steps to shared memory' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}
+        {!done && separateSteps && <div className="shared-steps">
+          <label>Reusable steps
+            <textarea value={steps} lang={language} rows={3} maxLength={2000} disabled={busy}
+              onChange={event => { setSteps(event.target.value); setError('') }}/>
+          </label>
+          <small>{memory && steps.trim() === fix
+            ? 'Edit the reviewed steps to propose a change, or uncheck the revision option to keep them.'
+            : 'Only these steps go into memory. Keep customer details in the reply above.'}</small>
+        </div>}
+        {!done && tailored && !share && <small className="private-reuse">This reply stays on the ticket. Shared memory will stay unchanged.</small>}
         {!done && share && memory && <p className="review-hint">This changes the approved fix. Both versions will pause until a reviewer chooses one.</p>}
         {!done && error && <p role="alert" className="caution">{error}</p>}
       </div>
       {!done && <div className="draft-actions row between">
         {editing && (fix || checked) ? <button className="text-button" onClick={() => { setBody(beforeEdit); setEditing(false); setError('') }}>Cancel edit</button> :
           !note ? <button className="secondary" disabled={busy} onClick={() => setShowEscalate(true)}><CornerUpRight size={15}/>Escalate</button> : <span/>}
-        <button className="primary" disabled={!body.trim() || busy || (lesson && !lessonMatches(lesson, ticket.subject + ' ' + ticket.message))} onClick={approve}>
+        <button className="primary" disabled={!body.trim() || incompleteSteps || busy || (lesson && !lessonMatches(lesson, ticket.subject + ' ' + ticket.message))} onClick={approve}>
           <Check size={17}/>Approve &amp; resolve</button>
       </div>}
     </section>
@@ -301,6 +317,10 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
       {approved && status === 'active' && <PublishFix memory={approved}/>}
       {next && <button className="text-button" onClick={() => openTicket(next.id)}>Similar ticket #{next.id}<ArrowRight size={15}/></button>}
     </div>}
+    {done && approved && done.fix !== approved.fix && <details className="shared-steps">
+      <summary>View reusable steps from this review</summary>
+      <p lang={approved.language}>{approved.fix}</p>
+    </details>}
     {showEscalate && <Dialog title="Escalate to a specialist" close={() => setShowEscalate(false)}>
       <p>The ticket stays open for manual review. A specialist can edit and approve the fix here.</p>
       <label>Review note<textarea rows={4} value={reason} maxLength={500} placeholder="What should the specialist check?" onChange={e => setReason(e.target.value)}/></label>
@@ -325,6 +345,7 @@ function Context({ state, ticket, openTicket, decision }: TicketProps) {
   const reused = done ? done.reused : Boolean(memory)
   const translated = memory && memory.language !== language && reused
   const replyOrigin = done?.check?.independent ? 'Retrieved from ' + done.check.sourceAgent + ' on #' + done.check.sourceId
+    : done?.check?.generated ? (done.check.edited ? 'Reviewer changed the model draft' : 'Reviewer accepted the model draft')
     : saved?.lesson ? 'A specialist defined a new issue' : memory
     ? reused ? ticket.agent + ' reused the shared fix' : 'A reviewer adapted the shared fix'
     : originalHold ? 'A reviewer supplied a replacement' : article ? ticket.agent + ' reviewed the guide' : 'A reviewer supplied a one-time reply'
@@ -337,7 +358,8 @@ function Context({ state, ticket, openTicket, decision }: TicketProps) {
     ...(state.escalations[ticket.id] ? [[UserRound, 'Escalated for review', 'Specialist requested'] as const] : []),
     ...(decision.fix ? [[ClipboardCheck, done?.escalated ? 'Specialist reply' : 'Prepared reply', replyOrigin] as const] : []),
     [done ? CircleCheck : CircleDashed, done ? 'Approved and resolved' : 'Awaiting approval',
-      done ? saved ? 'Shared for review' : reused ? 'Reused approved fix' : 'Resolved privately' : 'Human review required'],
+      done ? saved ? (saved.fix === done.fix ? 'Shared for review' : 'Reusable steps saved separately')
+        : reused ? 'Reused approved fix' : 'Resolved privately' : 'Human review required'],
   ] as const
 
   return <>

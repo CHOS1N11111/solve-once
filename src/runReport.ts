@@ -9,6 +9,7 @@ export type RunRow = {
   writeMs?: number
   draftMs?: number
   usage?: ModelUsage
+  matchedGuide?: boolean
   counts: { memory: number; knowledge: number; conversations: number }
   baselinePass: boolean
   sharedPass: boolean
@@ -23,7 +24,7 @@ export type RunReport = {
 
 const limit = 128 * 1024
 const required = ['ticketId', 'published', 'searchMs', 'counts', 'baselinePass', 'sharedPass']
-const optional = ['sourceId', 'writeMs', 'draftMs', 'usage']
+const optional = ['sourceId', 'writeMs', 'draftMs', 'usage', 'matchedGuide']
 
 function invalid(): never { throw new Error('Invalid session run report.') }
 function object(value: unknown): Record<string, unknown> {
@@ -44,15 +45,17 @@ function time(value: unknown): number {
 }
 function usage(value: unknown): ModelUsage {
   const stats = object(value)
-  shape(stats, ['inputTokens', 'outputTokens', 'totalTokens'])
+  shape(stats, ['inputTokens', 'outputTokens', 'totalTokens'], ['reasoningTokens'])
   const inputTokens = count(stats.inputTokens)
   const outputTokens = count(stats.outputTokens)
   const totalTokens = count(stats.totalTokens)
   if (inputTokens + outputTokens !== totalTokens) invalid()
-  return { inputTokens, outputTokens, totalTokens }
+  const reasoningTokens = Object.hasOwn(stats, 'reasoningTokens') ? count(stats.reasoningTokens) : undefined
+  if (reasoningTokens !== undefined && reasoningTokens > outputTokens) invalid()
+  return { inputTokens, outputTokens, totalTokens, ...(reasoningTokens !== undefined ? { reasoningTokens } : {}) }
 }
 
-// Imported reports contain fixture identities and numeric observations only.
+// Imported reports contain fixture identities and numeric or boolean observations only.
 // Measurements and pass labels remain self-reported, not service attestations.
 export function parseRunReport(raw: string): RunReport {
   if (typeof raw !== 'string' || raw.length > limit || new TextEncoder().encode(raw).length > limit) invalid()
@@ -85,7 +88,9 @@ export function parseRunReport(raw: string): RunReport {
     if (!hasSource && row.sharedPass !== row.baselinePass) invalid()
     const hasDraft = Object.hasOwn(row, 'draftMs')
     const hasUsage = Object.hasOwn(row, 'usage')
+    const hasMatchedGuide = Object.hasOwn(row, 'matchedGuide')
     if (hasDraft !== report.model || (!report.model && hasUsage)) invalid()
+    if (hasMatchedGuide && (!report.model || !hasDraft || typeof row.matchedGuide !== 'boolean')) invalid()
     const result: RunRow = {
       ticketId, published: row.published, searchMs: time(row.searchMs), counts: observations,
       baselinePass: row.baselinePass, sharedPass: row.sharedPass,
@@ -93,6 +98,7 @@ export function parseRunReport(raw: string): RunReport {
       ...(hasSource ? { sourceId: source! } : {}),
       ...(hasDraft ? { draftMs: time(row.draftMs) } : {}),
       ...(hasUsage ? { usage: usage(row.usage) } : {}),
+      ...(hasMatchedGuide ? { matchedGuide: row.matchedGuide as boolean } : {}),
     }
     if (!source) published.set(issue, ticketId)
     return result

@@ -5,7 +5,7 @@ import { boardExample, lessonId } from './learning.ts'
 import { approvedVersion, createAssistant, draftAction, receipt, withdrawals, type AssistAction, type AssistResponse, type Connection, type DraftResult } from './assist.ts'
 import type { Ticket } from './data.ts'
 import { memoryStatus, type Memory } from './workspace.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, duration } from './ui.tsx'
 import './assistant.css'
 
 const server = location.origin === 'http://127.0.0.1:4175' && new URLSearchParams(location.search).get('desk') === '1'
@@ -250,13 +250,18 @@ export function DraftCheck({ ticket, memory, evidence, onResult, lookupOnly }: {
 export function DraftEvidence({ result, model, meko, edited }: { result: Omit<DraftResult, 'fix'>; model: boolean; meko: boolean; edited: boolean }) {
   const verified = result.source === 'verified'
   const source = meko ? 'Meko' : 'Local index'
+  const { usage, modelMs } = result
+  const generation = result.generated
+    ? ['Model draft', modelMs !== undefined && duration(modelMs), usage
+        ? `${usage.totalTokens} tokens (${usage.inputTokens} in / ${usage.outputTokens} out)`
+        : 'Token usage unavailable'].filter(Boolean).join(' · ')
+    : result.independent ? 'Retrieved from ' + result.sourceAgent + ' · No answer supplied'
+      : verified && model ? 'Skipped model call' : result.source === 'guide' ? 'Guide response' : 'Reviewed workspace fix'
   return <div className={'draft-evidence' + (verified ? ' verified' : '')}>
     <b className="row">{verified ? <CircleCheck size={15}/> : <Search size={15}/>}{source} · {verified ? 'Verified #' + result.sourceId : 'No verified match'}</b>
-    <small>{result.counts.memory} memory · {result.counts.knowledge} knowledge · {result.counts.conversations} conversation hits · {result.searchMs.toFixed(1)} ms</small>
-    <small>{result.generated ? 'Model draft · ' + result.modelMs!.toFixed(1) + ' ms · ' + (result.usage
-      ? result.usage.inputTokens + ' in / ' + result.usage.outputTokens + ' out' : 'Token usage unavailable')
-      : result.independent ? 'Retrieved from ' + result.sourceAgent + ' · No answer supplied'
-        : verified && model ? 'Skipped model call' : result.source === 'guide' ? 'Guide response' : 'Reviewed workspace fix'}
-      {edited && ' · Edited'}</small>
+    <small>{result.counts.memory} memory · {result.counts.knowledge} knowledge · {result.counts.conversations} conversation hits · {duration(result.searchMs)}</small>
+    <small>{generation}{edited && ' · Edited'}</small>
+    {usage?.reasoningTokens !== undefined && <small>Output includes {usage.reasoningTokens} reasoning tokens.</small>}
+    {result.unchanged && <small>The model returned the {result.source === 'workspace' ? 'reviewed fix' : 'guide'} unchanged.</small>}
   </div>
 }

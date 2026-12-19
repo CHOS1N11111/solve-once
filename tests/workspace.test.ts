@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { articles, expected, tickets, type Ticket } from '../src/data.ts';
+import { boardExample } from '../src/learning.ts';
 import {
-  archiveMemory, emptyWorkspace, escalate, initialWorkspace, investigate, match, resolveConflict, resolveTicket,
+  archiveMemory, emptyWorkspace, escalate, expireMemory, initialWorkspace, investigate, markIncorrect, match, resolveConflict, resolveTicket, reviseMemory,
   type Memory, type Workspace,
 } from '../src/workspace.ts';
 
@@ -149,4 +150,116 @@ test('the seeded demo has approved CSV memory and an unapproved Slack case', () 
   const slack = investigate(ticket('1047'), seeded.memories);
   assert.ok(slack.article);
   assert.equal(slack.memory, undefined);
+});
+
+test('separate reusable steps keep customer quantities out of repeat replies and preserve guide translations', () => {
+  const guide = match(oldest)!.fix;
+  const customerReply = 'For your 748 tasks, start with the April export. ' + guide;
+  const before = emptyWorkspace();
+  const snapshot = structuredClone(before);
+  const result = resolveTicket(before, oldest, customerReply, true, { reusableFix: '  ' + guide + '  ' });
+  assert.deepEqual(before, snapshot);
+  assert.equal(result.resolved[oldest.id].fix, customerReply);
+  assert.equal(result.resolved[oldest.id].reused, false);
+  const memory = active(result)[0];
+  assert.equal(memory.fix, guide);
+  const ordinary = resolveTicket(emptyWorkspace(), oldest, guide);
+  assert.deepEqual(memory.translations, active(ordinary)[0].translations);
+  assert.ok(memory.translations.zh);
+  assert.ok(memory.translations.es);
+  assert.equal(investigate(newest, result.memories).fix, guide);
+  assert.equal(JSON.stringify(result.memories).includes('748'), false);
+  assert.equal(JSON.stringify(result.memories).includes('April'), false);
+});
+
+test('preserving reviewed reusable text avoids a false conflict even when the customer reply differs', () => {
+  const approved = resolveTicket(emptyWorkspace(), oldest, editedFix);
+  const original = approved.memories[0];
+  const snapshot = structuredClone(approved);
+  const customerReply = 'For your 748 tasks, use the reviewed export steps below. ' + editedFix;
+  const result = resolveTicket(approved, newest, customerReply, true, { reusableFix: editedFix });
+  assert.deepEqual(approved, snapshot);
+  assert.deepEqual(result.memories, approved.memories);
+  assert.equal(result.resolved[newest.id].fix, customerReply);
+  assert.equal(result.resolved[newest.id].usedId, original.id);
+  assert.equal(result.resolved[newest.id].createdId, undefined);
+  assert.equal(result.resolved[newest.id].reused, false);
+  assert.equal(investigate(ticket('1036'), result.memories).blocked, false);
+});
+
+test('changing reusable steps creates a conflict using only the reusable text', () => {
+  const approved = resolveTicket(emptyWorkspace(), oldest, editedFix);
+  const customerReply = 'Your 748 tasks need an export review before we continue.';
+  const result = resolveTicket(approved, newest, customerReply, true, { reusableFix: replacementFix });
+  assert.equal(result.resolved[newest.id].fix, customerReply);
+  assert.equal(result.memories[0].fix, replacementFix);
+  assert.equal(result.memories[0].flag, 'conflict');
+  assert.equal(result.memories[1].flag, 'conflict');
+  assert.equal(investigate(ticket('1036'), result.memories).reason, 'conflict');
+  assert.equal(JSON.stringify(result.memories).includes('748'), false);
+});
+
+test('customer wording cannot bypass withdrawn reusable text or its translated history', () => {
+  const guide = match(oldest)!.fix;
+  const approved = resolveTicket(emptyWorkspace(), oldest, guide);
+  const withdrawn = markIncorrect(approved, approved.memories[0].id, 'The old export guidance was withdrawn.');
+  const corrected = reviseMemory(withdrawn, withdrawn.memories[0].id, replacementFix);
+  const snapshot = structuredClone(corrected);
+  for (const reusableFix of [guide, '  ' + guide.toUpperCase() + '  ', approved.memories[0].translations.es!]) {
+    assert.throws(() => resolveTicket(corrected, newest, 'A separately reviewed customer reply.', true, { reusableFix }));
+    assert.deepEqual(corrected, snapshot);
+  }
+  const result = resolveTicket(corrected, newest, guide, true, { reusableFix: replacementFix });
+  assert.equal(result.resolved[newest.id].fix, guide);
+  assert.equal(result.resolved[newest.id].reused, false);
+  assert.deepEqual(result.memories, corrected.memories);
+});
+
+test('separate reusable steps reject private replies, unknown issues and new lessons', () => {
+  const before = emptyWorkspace();
+  const snapshot = structuredClone(before);
+  const unknown = { ...newest, id: '9001', subject: 'Unrecognized workspace layout', message: 'Please review this layout.' };
+  assert.throws(() => resolveTicket(before, oldest, 'Private customer reply.', false, { reusableFix: editedFix }));
+  assert.throws(() => resolveTicket(before, unknown, 'Customer reply.', true, { reusableFix: editedFix }));
+  const lessonTicket = { ...unknown, subject: boardExample.subject, message: boardExample.message };
+  assert.throws(() => resolveTicket(before, lessonTicket, 'Customer reply.', true, {
+    lesson: boardExample.lesson, reusableFix: boardExample.fix,
+  }));
+  assert.deepEqual(before, snapshot);
+});
+
+test('separate reusable steps enforce trimmed nonempty text and the 2000 character boundary', () => {
+  const before = emptyWorkspace();
+  const snapshot = structuredClone(before);
+  for (const reusableFix of ['', ' \n\t ', 'x'.repeat(2001)]) {
+    assert.throws(() => resolveTicket(before, oldest, 'Customer reply.', true, { reusableFix }));
+    assert.deepEqual(before, snapshot);
+  }
+  const limitFix = 'x'.repeat(2000);
+  const result = resolveTicket(before, oldest, 'Customer reply.', true, { reusableFix: '  ' + limitFix + '  ' });
+  assert.equal(result.memories[0].fix, limitFix);
+  assert.deepEqual(result.memories[0].translations, {});
+});
+
+test('separate reusable steps cannot bypass blocked review states or ambiguous issues', () => {
+  const now = Date.now();
+  const approved = resolveTicket(emptyWorkspace(), oldest, editedFix, true, { now });
+  const id = approved.memories[0].id;
+  const blocked = [
+    archiveMemory(approved, id),
+    expireMemory(approved, id, now),
+    markIncorrect(approved, id, 'Incorrect export steps.', now),
+    resolveTicket(approved, newest, replacementFix, true, { now }),
+  ];
+  for (const state of blocked) {
+    const snapshot = structuredClone(state);
+    assert.ok(investigate(ticket('1036'), state.memories, now).blocked);
+    assert.throws(() => resolveTicket(state, ticket('1036'), 'Customer reply.', true, { now, reusableFix: editedFix }));
+    assert.deepEqual(state, snapshot);
+  }
+  const translated = { ...newest, subject: 'Error al exportar CSV', message: 'La exportación se detiene al 99%.' };
+  assert.equal(investigate(translated, approved.memories, now).reason, 'translation');
+  assert.throws(() => resolveTicket(approved, translated, 'Customer reply.', true, { now, reusableFix: editedFix }));
+  const ambiguous = { ...newest, subject: 'CSV stuck; Slack notifications missing', message: '' };
+  assert.throws(() => resolveTicket(emptyWorkspace(), ambiguous, 'Customer reply.', true, { now, reusableFix: editedFix }));
 });

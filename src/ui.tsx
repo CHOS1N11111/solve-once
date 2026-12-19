@@ -26,6 +26,11 @@ export function age(minutes: number) {
   return minutes === 0 ? 'Now' : minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h'
 }
 
+export function duration(value: number) {
+  if (value >= 1000) return (value / 1000).toFixed(2) + ' s'
+  return (value === 0 ? '0' : value < 0.001 ? '<0.001' : value.toFixed(value < 1 ? 3 : 1)) + ' ms'
+}
+
 export function Bot({ name, size = 28 }: { name: Ticket['agent']; size?: number }) {
   const id = useId()
   const iris = name === 'Iris'

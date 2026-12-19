@@ -278,7 +278,7 @@ for (const style of ['chat', 'responses']) {
       assert.equal(new Headers(init!.headers).get('Authorization'), 'Bearer offline-model-key');
       assert.equal(init!.redirect, 'error');
       const request = JSON.parse(init!.body as string);
-      const input = JSON.parse(style === 'chat' ? request.messages[1].content : request.input);
+      const input = JSON.parse(style === 'chat' ? request.messages[1].content : request.input[0].content);
       assert.equal(input.approvedSteps, articles[1].fix);
       return Response.json(style === 'chat' ? {
         choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: generated } }],

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { ModelRequestError } from '../src/modelFailure.ts'
 import test from 'node:test'
 import { articles, tickets } from '../src/data.ts'
 import {
@@ -65,6 +66,7 @@ test('generates ticket 1047 locally and reuses its published approval across age
   const first = draft(await h.assistant.run(draftAction(slack)))
   assert.equal(first.source, 'guide')
   assert.equal(first.generated, true)
+  assert.equal(first.unchanged, true)
   assert.equal(first.fix, articles[1].fix)
   assert.deepEqual(first.usage, usage)
   state = resolveTicket(state, slack, first.fix, true, { now })
@@ -78,6 +80,7 @@ test('generates ticket 1047 locally and reuses its published approval across age
   assert.equal(next.source, 'verified')
   assert.equal(next.sourceId, '1047')
   assert.equal(next.generated, false)
+  assert.equal(next.unchanged, undefined)
   assert.equal(next.fix, first.fix)
   assert.equal(next.usage, undefined)
   assert.equal(h.calls.generations, 1)
@@ -295,6 +298,47 @@ test('passes through actual usage and leaves absent usage unestimated', async ()
     const result = draft(await h.assistant.run(draftAction(slack)))
     assert.deepEqual(result.usage, reply.usage)
     assert.equal(result.generated, true)
+    await h.assistant.close()
+  }
+})
+
+test('shows known token counts for discarded drafts without returning the text', async () => {
+  for (const generate of [
+    async () => ({ text: 'NEEDS_REVIEW', usage }),
+    async () => { throw new ModelRequestError('limit', undefined, usage) },
+  ]) {
+    const h = harness({ generate })
+    const response = await h.assistant.run(draftAction(slack))
+    assert.match(response.error!, /provider reported 158 tokens/)
+    assert.doesNotMatch(JSON.stringify(response), /NEEDS_REVIEW/)
+    assert.equal(response.result, undefined)
+    assert.equal(h.calls.generations, 1)
+    assert.equal(h.calls.writes, 0)
+    await h.assistant.close()
+  }
+})
+
+test('distinguishes a tailored draft from a copy without hiding reasoning usage or publishing it', async () => {
+  const text = 'For a newly private Slack channel, invite Orbit again, reconnect it in Settings, and send a test notification.'
+  const h = harness({ generate: async () => ({ text, usage: { ...usage, reasoningTokens: 1 } }) })
+  const result = draft(await h.assistant.run(draftAction(slack)))
+  assert.equal(result.unchanged, false)
+  assert.equal(result.fix, text)
+  assert.equal(result.usage?.reasoningTokens, 1)
+  assert.equal(result.usage?.totalTokens, usage.totalTokens)
+  assert.equal(h.calls.writes, 0)
+  assert.equal(h.calls.generations, 1)
+  await h.assistant.close()
+})
+
+test('only locally constructed model diagnostics reach the desk on generation failure', async () => {
+  for (const failure of [new ModelRequestError('provider', 429), new Error('HTTP 429 PRIVATE_DETAILS')]) {
+    const h = harness({ generate: async () => { throw failure } })
+    const result = await h.assistant.run(draftAction(slack))
+    assert.equal(result.error?.includes('HTTP 429'), failure instanceof ModelRequestError)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_DETAILS/)
+    assert.equal(result.connection.stopped, true)
+    assert.equal(h.calls.generations, 1)
     await h.assistant.close()
   }
 })

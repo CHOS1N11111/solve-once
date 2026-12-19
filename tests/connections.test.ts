@@ -71,6 +71,71 @@ test('model configuration presence is checked without parsing URLs or model iden
   assert.deepEqual(plan.issues, []);
 });
 
+test('optional desk checks preserve defaults when missing or blank', () => {
+  for (const value of [undefined, '', ' \n\t ']) {
+    const plan = connectionPlan(['--model'], { ...configured, LLM_DESK_CHECKS: value }, 'desk');
+    assert.deepEqual(plan.limits, { searches: 2, writes: 1, generations: 2 });
+    assert.deepEqual(plan.missing, []);
+    assert.deepEqual(plan.issues, []);
+  }
+});
+
+test('explicit desk checks set independent local search, local write and model generation maxima', () => {
+  for (const [value, maximum] of [['1', 1], ['7', 7], [' 002 ', 2], ['1000', 1000]] as const) {
+    const env = Object.freeze({ ...configured, LLM_DESK_CHECKS: value });
+    for (const args of [['--model'], ['--model', '--confirm-live']]) {
+      const plan = connectionPlan(args, env, 'desk');
+      assert.deepEqual(plan.limits, { searches: maximum, writes: maximum, generations: maximum });
+      assert.deepEqual(plan.missing, []);
+      assert.deepEqual(plan.issues, []);
+      assert.equal(plan.confirmed, args.includes('--confirm-live'));
+      assert.equal(env.LLM_DESK_CHECKS, value);
+      const preview = describePlan(plan);
+      assert.match(preview, new RegExp(`Maximum real model generations would be ${maximum}\\.`));
+      assert.match(preview, /limits apply independently/);
+      assert.match(preview, /Searches and writes stay local\. Only generation uses the model/);
+      assert.match(preview, /Meko disabled/);
+      assert.doesNotMatch(preview, /Maximum real Meko usage/);
+    }
+  }
+});
+
+test('invalid optional desk checks block startup without exposing their values', () => {
+  for (const value of ['0', '-1', '1001', '1.5', '1e2', '+2', '0x10', 'Infinity', 'NaN', '9007199254740992', 'private-invalid-checks-value']) {
+    const plan = connectionPlan(['--model', '--confirm-live'], { ...configured, LLM_DESK_CHECKS: value }, 'desk');
+    assert.deepEqual(plan.limits, { searches: 2, writes: 1, generations: 2 });
+    assert.deepEqual(plan.missing, []);
+    assert.deepEqual(plan.issues, ['LLM_DESK_CHECKS must be a decimal positive integer from 1 to 1000.']);
+    assert.match(describePlan(plan), /Live startup is blocked/);
+  }
+  const invalid = 'private-invalid-checks-value';
+  const plan = connectionPlan(['--model'], { ...configured, LLM_DESK_CHECKS: invalid }, 'desk');
+  const output = JSON.stringify(plan) + describePlan(plan);
+  assert.equal(output.includes(invalid), false);
+  for (const field of ['LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'MEKO_API_KEY', 'MEKO_DATAPACK_ID'] as const) {
+    assert.equal(output.includes(configured[field]), false);
+  }
+});
+
+test('optional desk checks are never read outside the model-only desk', () => {
+  const unreadableChecks = new Proxy(configured, {
+    get(target, name: string) {
+      if (name === 'LLM_DESK_CHECKS') assert.fail('Desk checks must not be read in this mode.');
+      return target[name as keyof typeof target];
+    },
+  });
+  for (const scope of ['desk', 'pair', 'full'] as const) {
+    for (const args of [[], ['--model'], ['--model', '--confirm-live'], ['--meko'], ['--model', '--meko'], ['--model', '--meko', '--confirm-live']]) {
+      if (scope === 'desk' && args.includes('--model') && !args.includes('--meko')) continue;
+      const plan = connectionPlan(args, unreadableChecks, scope);
+      assert.deepEqual(plan.limits, scope === 'full'
+        ? { searches: 36, writes: 12, generations: 36 }
+        : { searches: 2, writes: 1, generations: 2 });
+      assert.deepEqual(plan.issues, []);
+    }
+  }
+});
+
 test('Meko requires manually supplied nonnegative integer free quotas', () => {
   for (const field of ['MEKO_FREE_SEARCHES', 'MEKO_FREE_WRITES'] as const) {
     for (const invalid of ['-1', '1.5', '1e3', 'Infinity', 'NaN', '0x10', '+2', '9007199254740992', 'invalid-private-value']) {

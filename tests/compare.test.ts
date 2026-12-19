@@ -129,6 +129,7 @@ test('each pair ticket makes one model call and a verified hit uses that call on
   assert.equal(report.rows[1].baselinePass, false)
   assert.equal(report.rows[1].sharedPass, true)
   assert.equal(report.rows[1].sourceId, '1024')
+  assert.deepEqual(report.rows.map(row => row.matchedGuide), [true, false])
   for (const row of report.rows) {
     assert.deepEqual(row.usage, usage)
     assert.ok(row.draftMs !== undefined && row.draftMs >= 0)

@@ -36,6 +36,19 @@ export function connectionPlan(
   if (plan.model) {
     for (const name of ['LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL']) required(name);
   }
+  if (scope === 'desk' && plan.model && !plan.meko) {
+    const value = env.LLM_DESK_CHECKS?.trim();
+    if (value) {
+      const maximum = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(maximum) || maximum < 1 || maximum > 1000) {
+        plan.issues.push('LLM_DESK_CHECKS must be a decimal positive integer from 1 to 1000.');
+      } else {
+        limits.searches = maximum;
+        limits.writes = maximum;
+        limits.generations = maximum;
+      }
+    }
+  }
   if (plan.meko) {
     for (const name of ['MEKO_API_KEY', 'MEKO_DATAPACK_ID']) required(name);
     for (const [name, maximum] of [
@@ -67,6 +80,9 @@ export function describePlan(plan: ConnectionPlan): string {
     plan.missing.length ? `Missing fields are ${plan.missing.join(', ')}.` : 'No required fields are missing.',
     ...plan.issues,
   ];
+  if (plan.model && !plan.meko) {
+    lines.push('Search, write and model generation limits apply independently. Searches and writes stay local. Only generation uses the model.');
+  }
   if (plan.confirmed) {
     lines.push('Live confirmation flag supplied with --confirm-live. This checklist has not opened any connections.');
   } else if (plan.model || plan.meko) {

@@ -226,12 +226,19 @@ export function rejectConflict(state: Workspace, id: string, reason: string): Wo
       : memory) }
 }
 
-export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, share = true, options: Review = {}): Workspace {
+export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, share = true, options: Review & { reusableFix?: string } = {}): Workspace {
   fix = fix.trim()
   if (!fix || fix.length > 2000 || state.resolved[ticket.id]) throw new Error('Invalid or duplicate resolution.')
   const decision = investigate(ticket, state.memories, options.now)
   const { memory, language, reason, fix: suggestion } = decision
   const lesson = options.lesson
+  // A personalized reply may mention a file size, date or other one-off detail.
+  // The reviewer can approve the reusable procedure separately for this issue.
+  const sharedFix = options.reusableFix === undefined ? fix : options.reusableFix.trim()
+  if (options.reusableFix !== undefined && (!share || !decision.article || decision.blocked || !suggestion ||
+      lesson || !sharedFix || sharedFix.length > 2000)) {
+    throw new Error('Review the reusable steps for an eligible issue before sharing.')
+  }
   if (lesson && (!share || decision.article || reason || !validLesson(lesson) || !lessonMatches(lesson, issueText(ticket)) ||
       state.memories.some(m => m.articleId === lessonId(lesson)))) {
     throw new Error('Define at least two distinct conditions that match this new issue. Check the exclusions and existing fixes.')
@@ -244,10 +251,10 @@ export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, sha
     reviewedBy: options.reviewedBy ?? 'alex', language, reused, heldFor: reason,
   }
   let memories = state.memories
-  if (share && article && !reused) {
+  if (share && article && (!memory || sharedFix !== suggestion)) {
     if (reason === 'conflict' || reason === 'translation') throw new Error('Review the existing memory first.')
-    const variants = scope ? {} : translations(article, language, fix)
-    checkCorrection(state, article.id, fix, variants)
+    const variants = scope ? {} : translations(article, language, sharedFix)
+    checkCorrection(state, article.id, sharedFix, variants)
     if (memory) {
       memories = revise(state, memory.id, { flag: 'conflict' }).memories
     } else {
@@ -255,7 +262,7 @@ export function resolveTicket(state: Workspace, ticket: Ticket, fix: string, sha
     }
     resolution.createdId = 'fix-' + ticket.id
     memories = [{
-      id: resolution.createdId, articleId: article.id, agent: ticket.agent, language, fix,
+      id: resolution.createdId, articleId: article.id, agent: ticket.agent, language, fix: sharedFix,
       sourceId: ticket.id, archived: false, ...validity(options), translations: variants,
       ...(scope && { lesson: structuredClone(scope) }),
       flag: memory ? 'conflict' : undefined,

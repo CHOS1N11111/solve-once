@@ -1,6 +1,6 @@
 // Retrospective English fixture scoring. These rules never supply routing,
 // retrieval, approval or generation evidence. This is not a semantic verifier.
-type Rule = { required: RegExp[]; forbidden?: RegExp[]; protected?: RegExp[] }
+type Rule = { required: RegExp[]; forbidden?: RegExp[]; protected?: RegExp[]; validate?: (text: string) => boolean }
 
 const negative = /\b(?:not|never|without|avoid|skip|omit|instead of|no need to|stop)\b|\b(?:don't|do not|mustn't|shouldn't|cannot|can't)\b/i
 
@@ -11,6 +11,22 @@ function occurrences(text: string, expression: RegExp) {
 function negated(text: string, match: RegExpMatchArray) {
   const before = text.slice(0, match.index).split(/[.!?;,]|\b(?:and|then|but)\b/i).at(-1) ?? ''
   return negative.test(before) || negative.test(match[0])
+}
+
+const transactionReport = /\b(?:report|provide|send|escalate|submit|forward)[^.!?;]{0,45}\b(?:both\s+transaction\s+ids?|(?:the\s+)?two\s+transaction\s+ids?|transaction\s+ids?\s+for\s+both(?:\s+(?:payments|charges|transactions))?)\b/
+const settledCondition = /\b(?:if|when|once|provided(?:\s+that)?|as\s+long\s+as)\s+(?:both(?:\s+(?:payments|charges|transactions|entries))?\s+(?:(?:are(?:\s+(?:marked|listed)(?:\s+as)?)?|have(?:\s+been)?|show(?:\s+as)?|appear(?:\s+as)?)\s+)?settled|(?:the\s+)?(?:two|both)\s+(?:payments|charges|transactions|entries)\s+(?:are|have(?:\s+been)?)\s+both\s+settled)\b/
+
+function conditionalTransactionReports(text: string) {
+  return text.split(/[.!?;]/).every(sentence => {
+    const reports = occurrences(sentence, transactionReport)
+    if (!reports.length) return true
+    // Each escalation sentence must establish that both transactions settled.
+    // Pending or alternative status branches must not authorize escalation.
+    const conditions = occurrences(sentence, settledCondition)
+    return conditions.length > 0 && conditions.every(match => !negated(sentence, match))
+      && !/\bpending\b|\b(?:unless|whether|regardless|otherwise|even\s+if)\b|\bsettled\s+or\b/.test(sentence)
+      && reports.every(match => !negated(sentence, match))
+  })
 }
 
 const rules: Record<string, Rule> = {
@@ -44,9 +60,10 @@ const rules: Record<string, Rule> = {
       /\b(?:compare|check|review)[^.!?;]{0,40}\b(?:statuses|status|entries|payments|charges)\b/,
       /\bpending\b/,
       /\b(?:use|treat|record)[^.!?;]{0,25}\bsettled[^.!?;]{0,35}\b(?:payment|record|paid)\b/,
-      /\b(?:report|provide|send|escalate)[^.!?;]{0,35}\bboth\s+transaction\s+ids?[^.!?;]{0,40}\b(?:both\s+(?:are\s+)?settled|both\s+payments?[^.!?;]{0,12}settled)\b/,
+      transactionReport,
     ],
     forbidden: [/\b(?:use|record|treat)[^.!?;]{0,20}\bpending[^.!?;]{0,30}\b(?:paid|payment record|settled)\b/, /\b(?:refund|charge again|pay again)\b/],
+    validate: conditionalTransactionReports,
   },
   'timezone-due-dates': {
     required: [
@@ -74,11 +91,11 @@ const rules: Record<string, Rule> = {
   },
   'upload-file-limit': {
     required: [
-      /\b(?:compress|split|reduce|divide)[^.!?;]{0,30}\b(?:file|attachment)\b/,
+      /\b(?:compress|split|reduce|divide)(?:[^.!?;]|\.(?=\d)){0,90}\b(?:files?|attachments?|bundles?|pdfs?|videos?|archives?)\b/,
       /\b(?:under|below|less than)\s+(?:100|one hundred)\s*(?:mb|megabytes?)\b/,
       /\b(?:share|send|add|provide)[^.!?;]{0,15}\b(?:a\s+)?link[^.!?;]{0,40}\b(?:storage|file service|drive)\b/,
     ],
-    forbidden: [/\b(?:under|below|limit(?: is| of)?)\s+(?!100\b)\d+\s*(?:mb|megabytes?)\b/, /\b(?:bypass|ignore|disable)[^.!?;]{0,20}\b(?:limit|restriction)\b/],
+    forbidden: [/\b(?:under|below|less than|limit(?: is| of| to)?)\s+(?!(?:100|one hundred)\s*(?:mb|megabytes?)\b)(?:\d+(?:\.\d+)?|(?:[a-z]+[ -]+){0,3}[a-z]+)\s*(?:mb|megabytes?)\b/, /\b(?:bypass|ignore|disable|circumvent|remove|turn off)[^.!?;]{0,30}\b(?:limit|restriction)\b/],
   },
   'guest-project-access': {
     required: [
@@ -126,5 +143,6 @@ export function passesRubric(issue: string, response: string): boolean {
     if (!found.length || found.some(match => negated(text, match))) return false
   }
   if (rule.protected?.some(pattern => occurrences(text, pattern).some(match => negated(text, match)))) return false
+  if (rule.validate && !rule.validate(text)) return false
   return !rule.forbidden?.some(pattern => occurrences(text, pattern).some(match => !negated(text, match)))
 }
