@@ -13,6 +13,40 @@ function words(text: string) {
   return text.split('|').map(normalize)
 }
 
+function containsTerm(haystack: string, term: string) {
+  return haystack.includes(/\p{Script=Han}/u.test(term) ? term : ' ' + term + ' ')
+}
+
+function unconfirmedAccess(phrases: string[], lesson: Lesson) {
+  return phrases.some(phrase => {
+    const related = /\b(?:it|its|them)\b|\bcan (?:edit|save)$/.test(phrase)
+      || /^(?:(?:my|our|the) )?(?:ownership|permissions?|editing rights|editing access) (?:is|are|remains?)\b/.test(phrase)
+      || lesson.conditions.some(group => words(group).some(term => containsTerm(' ' + phrase + ' ', term)))
+    if (!related) return false
+    return /\b(?:do not know|don t know|cannot confirm|can t confirm|not sure|unsure|have not confirmed|has not confirmed|nobody knows) (?:(?:yet|about) )?(?:who (?:owns|can edit|can save)|(?:whether|if) (?:\w+ ){0,5}(?:own|owns|have permission|has permission|can edit|can save)|(?:(?:the|my|our) )?(?:ownership|permissions?|editing rights|editing access))\b/.test(phrase)
+      || /\b(?:ownership|permissions?|editing (?:rights|access|permission)|ability to (?:edit|save))(?: to (?:edit|save))? (?:is|are|remains?) (?:still )?(?:unconfirmed|unknown|uncertain|not (?:yet )?(?:confirmed|verified|checked))\b/.test(phrase)
+  })
+}
+
+function hypotheticalTerm(phrases: string[], term: string) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp(/\p{Script=Han}/u.test(term) ? escaped : `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'gu')
+  let hypothetical = false
+  for (const phrase of phrases) {
+    for (const match of phrase.matchAll(pattern)) {
+      const before = phrase.slice(0, match.index).trimEnd()
+      const after = phrase.slice(match.index + match[0].length)
+      const uncertain = /(?:^| )(?:maybe|perhaps|possibly|suggested|suspects?|suspected)(?: (?:that|it|is|was|be|the|a|an|our|my)){0,4}$/.test(before)
+        || /(?:^| )(?:may|might|could) be(?: (?:the|a|an))?$/.test(before)
+        || /^ (?:as )?(?:a )?(?:possible|potential|suspected|unconfirmed) (?:cause|reason|explanation)\b/.test(after)
+        || /^ (?:may|might|could) be (?:the |a )?(?:cause|reason|explanation)\b/.test(after)
+      if (!uncertain) return false
+      hypothetical = true
+    }
+  }
+  return hypothetical
+}
+
 export function validLesson(input: unknown): input is Lesson {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return false
   const { title, conditions, exclusions } = input as Lesson
@@ -37,16 +71,23 @@ export function lessonId(lesson: Lesson) {
   return 'lesson:' + JSON.stringify(lesson.conditions.map(group => words(group).sort()).sort())
 }
 
+// Retrieval includes uncertain, denied and excluded candidates for later review.
+export function lessonCandidate(lesson: Lesson, text: string): boolean {
+  if (!validLesson(lesson)) return false
+  const haystack = ' ' + normalize(text) + ' '
+  return lesson.conditions.every(group => words(group).some(term => containsTerm(haystack, term)))
+}
+
 export function lessonEvidence(lesson: Lesson, text: string): { matched: boolean; missing: string[]; denied: string[]; excluded: string[] } {
   if (!validLesson(lesson)) return { matched: false, missing: [], denied: [], excluded: [] }
   const haystack = ' ' + normalize(text) + ' '
-  const token = (term: string) => /\p{Script=Han}/u.test(term) ? term : ' ' + term + ' '
-  const matches = (term: string) => haystack.includes(token(term))
-  const missing: string[] = []
+  const matches = (term: string) => containsTerm(haystack, term)
+  const phrases = text.split(/[.!?;,\n]|\b(?:but|however)\b/iu).map(normalize)
+  const missing: string[] = unconfirmedAccess(phrases, lesson) ? ['Confirmed access prerequisites'] : []
   const denied: string[] = []
   for (const group of lesson.conditions) {
     const terms = words(group)
-    if (!terms.some(matches)) missing.push(group)
+    if (!terms.some(term => matches(term) && !hypotheticalTerm(phrases, term))) missing.push(group)
     // A denied prerequisite is unsafe even when another mention is positive.
     // Match whole alternatives so an explicit condition like "not arriving" works.
     if (terms.some(term => deniedTerm(text, term))) denied.push(group)

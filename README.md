@@ -162,6 +162,12 @@ Choose **Run transfer test** under **Transfer test** in [Insights](http://127.0.
 
 Correct handling includes sending 12 initial requests, 12 excluded cases and 12 requests with withdrawn fixes to review. Only the 12 valid repeats should receive the exact expert fix. Each ticket in the UI shows all three decisions. These are designed, deterministic scenarios. They test the decision rules and provide no estimate of real ticket accuracy, model quality or cost savings.
 
+### Challenge the rules
+
+`npm run challenge` runs 52 offline queries across eight taught issues. The [challenge set](src/challenge.ts) uses separate wording from the teaching tickets. Each query starts a fresh reader. The test compares the guide, the newest matching record without review, and the approved workflow on the same local index. Approval checks include the source, version, answer and current scope.
+
+Of 24 answerable requests, the reviewed workflow answers 18, including all eight corrections. It holds six unfamiliar paraphrases for review. It also holds all 28 requests with missing evidence, exclusions, competing answers, withdrawn approval or expired fixes. Blind reuse answers 22 of those 28 incorrectly. The command lists failures by category so missing vocabulary stays visible. These synthetic regression results do not estimate production accuracy.
+
 ## Measure reuse
 
 Open **Overview** in **Insights** and choose **Run local benchmark**, or run the evaluator from a terminal.

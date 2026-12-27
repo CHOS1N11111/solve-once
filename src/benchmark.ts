@@ -1,7 +1,7 @@
 import type { ContextStore } from '../tools/meko.ts'
 import { expected, type Article, type Ticket } from './data.ts'
 import { findIssues } from './languages.ts'
-import { lessonMatches, validLesson } from './learning.ts'
+import { lessonCandidate } from './learning.ts'
 import { match } from './workspace.ts'
 import { passesRubric } from './rubric.ts'
 
@@ -140,7 +140,7 @@ export function localCandidates(records: string[], query: string): string[] {
   const candidates = [...new Set([...records].reverse())].flatMap(text => {
     try {
       const { issue, lesson } = JSON.parse(text)
-      if (!issues.has(issue) && !(validLesson(lesson) && lessonMatches({ ...lesson, exclusions: [] }, query))) return []
+      if (!issues.has(issue) && !lessonCandidate(lesson, query)) return []
       return [{ text, issue: typeof issue === 'string' && issue.trim() ? issue : undefined }]
     } catch { return [] }
   })
