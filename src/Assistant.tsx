@@ -6,6 +6,7 @@ import { fingerprint } from './registry.ts'
 import { languageNames } from './languages.ts'
 import { approvedVersion, createAssistant, draftAction, receipt, withdrawals, type AssistAction, type AssistResponse, type Connection, type DraftResult } from './assist.ts'
 import type { Ticket } from './data.ts'
+import type { Practice } from './practice.ts'
 import { memoryStatus, type Memory } from './workspace.ts'
 import { Dialog, duration } from './ui.tsx'
 import './assistant.css'
@@ -21,6 +22,8 @@ type Session = {
   busy: boolean
   error: string
   published: Set<string>
+  practice?: Practice
+  setPractice: (value?: Practice) => void
   run: (action: AssistAction) => Promise<AssistResponse>
   reset: () => boolean
   invalidate: (before: Memory[], after: Memory[]) => Promise<boolean>
@@ -45,6 +48,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const session = useRef(local)
   const [connection, setConnection] = useState<Connection | undefined>(server ? undefined : local.status())
   const [published, setPublished] = useState(new Set<string>())
+  // A single rehearsal stays in this tab and never enters the workspace or publication.
+  const [practice, setPractice] = useState<Practice>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const channel = useRef<BroadcastChannel | undefined>(undefined)
@@ -106,6 +111,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [index])
   function reset() {
+    setPractice(undefined)
     if (server) return true
     try { index.reset() } catch { setError(storageError); return false }
     void session.current.close()
@@ -156,7 +162,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       return { connection: connection!, error: 'The operation could not be confirmed. Check the service before trying again.' }
     } finally { setBusy(false) }
   }
-  return <context.Provider value={{ connection, busy, error, published, run, reset, invalidate }}>{children}</context.Provider>
+  return <context.Provider value={{ connection, busy, error, published, practice, setPractice, run, reset, invalidate }}>{children}</context.Provider>
 }
 
 function connectionLabel(connection?: Connection) {
@@ -178,7 +184,7 @@ export function ServiceMenu() {
     {show && <Dialog title="Connections and usage" close={() => setShow(false)}>
       {error && <p className="caution">{error}</p>}
       {c && <>
-        <p>{live ? 'Each external search, draft or publication requires confirmation.' : 'This session uses the Orbit guide and a local index. No external services are called.'}</p>
+        {live && <p>Confirm each external request before sending.</p>}
         <section className="service-grid">
           <strong className="row"><Database size={16}/>{c.meko ? 'Meko' : 'Local index'}</strong>
           <span>Searches</span><b>{c.used.searches}{c.limits && ' / ' + c.limits.searches}</b>
@@ -188,8 +194,6 @@ export function ServiceMenu() {
         </section>
         <p className="fine">{server ? 'Counts include attempted operations since server startup. Refreshing does not restore this allowance.' : 'Published fixes stay in this browser across reloads. Reset the demo to clear the index.'}</p>
         {c.stopped && <p className="caution">This service session stopped after an error. Check configuration and available quota.</p>}
-        <h3>Try a verified handoff</h3>
-        <p>Check context on #1047. Review the draft, approve it and publish the fix. Then check #1035 to verify that Iris retrieves Theo’s exact revision.</p>
         <div className="modal-actions">
           <a href="#handoff/lookup" className="secondary" onClick={() => setShow(false)}>Test a new session</a>
           <a href="#inbox/1047" className="primary" onClick={() => setShow(false)}>Open #1047<ArrowRight size={15}/></a>
@@ -207,7 +211,7 @@ export function SessionNote() {
 }
 
 export function PublishFix({ memory }: { memory: Memory }) {
-  const { connection: c, run, busy, error, published } = useAssistant()
+  const { connection: c, run, busy, error, published, practice } = useAssistant()
   const [confirm, setConfirm] = useState(false)
   const [failure, setFailure] = useState('')
   const approved = memoryStatus(memory) === 'active' ? approvedVersion(memory) : undefined
@@ -224,7 +228,8 @@ export function PublishFix({ memory }: { memory: Memory }) {
   const target = c.meko ? 'Meko' : 'local index'
   const key = server ? (proof?.record === record ? proof.digest : undefined) : record
   if (key && published.has(key)) {
-    const preset = memory.articleId === lessonId(boardExample.lesson) ? 'board'
+    const preset = practice?.version === memory.id && practice.reviewedAt === memory.reviewedAt ? 'practice'
+      : memory.articleId === lessonId(boardExample.lesson) ? 'board'
       : memory.articleId === 'slack-channel-access' ? 'slack' : memory.articleId === 'export-large-project' ? 'export' : 'lookup'
     return <div className="published-links">
       <small className="published row"><CircleCheck size={15}/>Published to {target}</small>

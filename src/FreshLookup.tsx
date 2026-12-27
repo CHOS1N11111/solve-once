@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Database, FileCheck2, GitBranch, LockKeyhole, Search, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, FileCheck2, Search, ShieldCheck } from 'lucide-react'
 import { useAssistant } from './Assistant.tsx'
 import type { DraftResult, Miss, Question } from './assist.ts'
+import type { Practice } from './practice.ts'
 import { boardExample } from './learning.ts'
 import { languageNames, type Language } from './languages.ts'
 import { Bot, Dialog, duration, Handoff } from './ui.tsx'
@@ -36,22 +37,22 @@ const translated: Record<string, Record<'zh' | 'es', { subject: string; message:
 }
 
 const misses: Record<Miss['reason'], { title: string; detail: string }> = {
-  missing: { title: 'No published match', detail: 'The search returned no matching saved records. Ask a reviewer to investigate this request.' },
-  unverified: { title: 'No approved match', detail: 'Returned records did not match a current approved version. Ask a reviewer to check their scope and validity.' },
-  ambiguous: { title: 'Several answers need review', detail: 'This request matches several issues. Ask a reviewer to choose the correct scope.' },
-  translation: { title: 'An approved translation is needed', detail: 'The published answer is in another language. Check the workspace for a reviewed translation.' },
+  missing: { title: 'No published match', detail: 'Ask a specialist to review this request.' },
+  unverified: { title: 'No approved match', detail: 'Check the scope and approval of the returned fixes.' },
+  ambiguous: { title: 'Multiple matches', detail: 'Ask a reviewer to choose the right fix.' },
+  translation: { title: 'Translation needed', detail: 'Approve a reply in the requested language.' },
 }
 
 function expiry(value?: number) {
   return value === undefined ? 'Unavailable' : new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-export function FreshLookup({ preset }: { preset: string }) {
+export function FreshLookup({ preset, request }: { preset: string; request?: Practice['request'] }) {
   const { connection, busy: sessionBusy, error: sessionError, run, published } = useAssistant()
-  const initial = examples[preset] ?? examples.lookup
+  const initial = request ?? examples[preset] ?? examples.lookup
   const [subject, setSubject] = useState(initial.subject)
   const [message, setMessage] = useState(initial.message)
-  const [agent, setAgent] = useState<Question['agent']>('Iris')
+  const [agent, setAgent] = useState<Question['agent']>(request?.agent ?? 'Iris')
   const [selected, setSelected] = useState(examples[preset] ? preset : 'lookup')
   const [language, setLanguage] = useState<Language>('en')
   const [outcome, setOutcome] = useState<DraftResult | Miss>()
@@ -64,8 +65,8 @@ export function FreshLookup({ preset }: { preset: string }) {
   const unavailable = !connection || connection.stopped || !!sessionError || exhausted
   const valid = !!subject.trim() && !!message.trim() && !/[\0]/.test(subject + message)
   const disabled = busy || unavailable || !valid
-  const availability = sessionError ? 'Unavailable' : !connection ? 'Checking connection' : connection.stopped
-    ? 'Session stopped' : exhausted ? 'Search limit reached' : connection.meko ? 'Meko connected' : 'Local index ready'
+  const availability = sessionError || (!connection ? 'Checking connection' : connection.stopped
+    ? 'Session stopped' : exhausted ? 'Search limit reached' : '')
 
   function clearResult() {
     inputVersion.current++
@@ -83,25 +84,12 @@ export function FreshLookup({ preset }: { preset: string }) {
     setLanguage(lang)
   }
 
+  // The route remounts on preset changes. An index edit also invalidates in-flight results.
   useEffect(() => {
-    const example = examples[preset] ?? examples.lookup
     inputVersion.current++
-    setSubject(example.subject)
-    setMessage(example.message)
-    setAgent('Iris')
-    setLanguage('en')
-    setSelected(examples[preset] ? preset : 'lookup')
     setOutcome(undefined)
-    setFailure('')
     setConfirm(false)
     return () => { inputVersion.current++ }
-  }, [preset])
-
-  // Invalidate an open result when another tab edits the publication index.
-  useEffect(() => {
-    inputVersion.current++
-    setOutcome(undefined)
-    setConfirm(false)
   }, [published, sessionError])
   useEffect(() => {
     if (outcome?.action !== 'draft' || !outcome.verifiedUntil) return
@@ -148,23 +136,19 @@ export function FreshLookup({ preset }: { preset: string }) {
 
   const verified = outcome?.action === 'draft' ? outcome : undefined
   const miss = outcome?.action === 'miss' ? misses[outcome.reason] : undefined
-  const usage = connection?.used
-  const used = (key: 'searches' | 'writes' | 'generations') => usage
-    ? usage[key] + (connection?.limits ? ' / ' + connection.limits[key] : '') : 'Unavailable'
+  const remaining = connection?.limits && connection.limits.searches - connection.used.searches
 
   return <main className="page fresh-lookup"><div className="page-inner fl-inner">
     <nav className="fl-nav" aria-label="Lookup navigation">
       <a href="#handoff" className="text-button"><ArrowLeft size={15}/>Back to handoff</a>
-      <span><LockKeyhole size={12}/>Independent workspace</span>
     </nav>
     <header className="page-intro fl-intro">
-      <div className="fl-eyebrow"><GitBranch size={14}/>A fresh agent</div>
       <h1>Find an approved answer</h1>
     </header>
 
     <div className="fl-grid">
       <section className="fl-compose" aria-labelledby="fl-request-title">
-        <div className="fl-section-heading"><span className="fl-step">01</span><h2 id="fl-request-title">New request</h2><span className="fl-id">#800001</span></div>
+        <div className="fl-section-heading"><h2 id="fl-request-title">New request</h2></div>
         <div className="fl-examples" aria-label="Example requests">
           {['board', 'slack', 'export', 'offline'].map(name => <button key={name} disabled={busy} aria-pressed={selected === name} onClick={() => choose(name)}>{examples[name].label}</button>)}
           {translated[selected] && <select className="fl-language" aria-label="Example language" disabled={busy} value={language}
@@ -178,7 +162,7 @@ export function FreshLookup({ preset }: { preset: string }) {
             <label className="fl-label" htmlFor="fl-subject">Subject</label>
             <input id="fl-subject" value={subject} required maxLength={100} placeholder="What went wrong?"
               onChange={event => { clearResult(); setSelected('custom'); setSubject(event.target.value) }}/>
-            <label className="fl-label" htmlFor="fl-message">Customer message<span>Use fictional details</span></label>
+            <label className="fl-label" htmlFor="fl-message">Customer message</label>
             <textarea id="fl-message" value={message} required maxLength={1500} rows={5} placeholder="Describe the problem in the customer's own words."
               onChange={event => { clearResult(); setSelected('custom'); setMessage(event.target.value) }}/>
             <div className="fl-agent-heading"><span>Search as</span><button type="button" className="text-button" onClick={() => choose('lookup')}>Clear form</button></div>
@@ -189,15 +173,18 @@ export function FreshLookup({ preset }: { preset: string }) {
           </fieldset>
           <div className="fl-submit"><button type="submit" className="primary" disabled={disabled}>
             <Search size={16}/>{busy ? 'Searching...' : connection?.meko ? 'Preview Meko search' : 'Search shared memory'}
-          </button>{connection?.meko && <small>1 Meko search</small>}</div>
+          </button>
+            {unavailable ? <span className="caution" role="status">{availability}</span>
+              : remaining !== undefined && <span>{remaining} {remaining === 1 ? 'search' : 'searches'} left</span>}
+          </div>
         </form>
       </section>
 
       <aside className="fl-right">
         <section className={'fl-result' + (verified ? ' fl-verified' : '')} aria-labelledby="fl-result-title" aria-live="polite" aria-busy={pending}>
-          <div className="fl-section-heading"><span className="fl-step">02</span><h2 id="fl-result-title">Lookup result</h2>
+          <div className="fl-section-heading"><h2 id="fl-result-title">Lookup result</h2>
             {verified && <span className="status good"><ShieldCheck size={12}/>Verified</span>}</div>
-          {pending ? <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>Checking shared memory</h3><p>The returned record must match a current approved version.</p></div>
+          {pending ? <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>Checking shared memory</h3></div>
             : failure ? <div className="fl-review" role="alert"><CircleAlert size={23}/><h3>Review required</h3><p>{failure}</p><a href="#memory" className="text-button">Review shared memory<ArrowRight size={14}/></a></div>
             : verified ? <>
               {verified.sourceAgent && <Handoff from={verified.sourceAgent} to={agent}/>}
@@ -210,19 +197,14 @@ export function FreshLookup({ preset }: { preset: string }) {
                 {verified.sourceLanguage && verified.sourceLanguage !== verified.language
                   ? '' + languageNames[verified.sourceLanguage] + ' → ' + languageNames[verified.language]
                   : languageNames[verified.language]}</span><p lang={verified.language}>{verified.fix}</p></div>
-              <p className="fl-proof"><ShieldCheck size={13}/>Approval verified · No model call</p>
-            </> : miss ? <div className="fl-review"><CircleAlert size={23}/><h3>{miss.title}</h3><p>{miss.detail}</p><strong>No answer was reused.</strong><a href="#memory" className="text-button">Open memory for review<ArrowRight size={14}/></a></div>
-            : <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>No search has run</h3><p>Choose an example or write a request, then search as Iris or Theo.</p><span className="fl-empty-note"><LockKeyhole size={12}/>No answer is loaded from your inbox.</span></div>}
-          {outcome && !pending && <div className="fl-observations" aria-label="Search observations">
-            <span><b>{outcome.counts.memory}</b> memory</span><span><b>{outcome.counts.knowledge}</b> knowledge</span><span><b>{outcome.counts.conversations}</b> conversations</span><span>{duration(outcome.searchMs)}</span>
+            </> : miss ? <div className="fl-review"><CircleAlert size={23}/><h3>{miss.title}</h3><p>{miss.detail}</p><a href="#memory" className="text-button">Review memory<ArrowRight size={14}/></a></div>
+            : <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>Search as {agent}</h3><p>Only the new request is used.</p></div>}
+          {outcome && !pending && !(outcome.action === 'miss' && outcome.reason === 'ambiguous' && !outcome.counts.memory) &&
+          <div className="fl-observations" aria-label="Search observations">
+            <span>{connection?.meko ? 'Meko' : 'Local index'}</span>
+            <span>{outcome.counts.memory} {outcome.counts.memory === 1 ? 'candidate' : 'candidates'}</span>
+            {verified && <span>No model call</span>}<span>{duration(outcome.searchMs)}</span>
           </div>}
-        </section>
-
-        <section className="fl-connection" aria-label="Connection and session usage">
-          <div className="row between"><strong className="row"><Database size={15}/>{connection?.meko ? 'Meko' : 'Local index'}</strong><span className={'fl-availability' + (unavailable ? ' fl-unavailable' : '')}><i/>{availability}</span></div>
-          <dl className="fl-usage"><div><dt>Searches</dt><dd>{used('searches')}</dd></div><div><dt>Writes</dt><dd>{used('writes')}</dd></div><div><dt>Model calls</dt><dd>{used('generations')}</dd></div></dl>
-          <p>Session totals include other actions. This workspace only searches for approved records.</p>
-          {sessionError && <p className="caution" role="alert">{sessionError}</p>}
         </section>
       </aside>
     </div>

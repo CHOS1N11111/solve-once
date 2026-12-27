@@ -37,6 +37,8 @@ For a different unknown ticket, write the specialist procedure, select **Teach t
 
 Review the title and 2–5 required conditions. Every line must match the original ticket. Use `|` for alternatives and add up to five exclusions. Use **Test this fix** with your own paraphrase and a near miss before approving. Model-generated examples only illustrate the proposed rules. Remove customer details from the procedure before sharing it. Manual replies stay private by default.
 
+After publication, **Test a new session** can prefill the last matching practice question or a suggested example for the other agent. This shortcut lasts only in the current tab until reload. The question stays out of the URL and the published record. Inspect or edit it before searching. The lookup uses no supplied answer, matching rules or approval ID.
+
 The [independent search](http://127.0.0.1:5173/#handoff/lookup) accepts free-form questions and never generates a fallback answer. It checks the exact record, current SHA-256 approval fingerprint, issue scope, language and expiry. Conflicting matches, exclusions and missing approvals lead to review. The local index keeps up to 128 records and five results per search. It removes exact duplicates and gives different issues priority over older revisions of the same fix. Use a fresh browser profile or reset the demo for a clean rehearsal.
 
 Click the **AR** avatar to open the fictional **Alex Rivers** account menu. [Profile](http://127.0.0.1:5173/#profile) shows your reviews, active shared solutions and escalations, excluding preloaded sample reviews. Edit the demo name and bio or open **Settings**. Changes stay in this browser without creating an account.

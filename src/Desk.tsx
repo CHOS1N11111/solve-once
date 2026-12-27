@@ -15,6 +15,7 @@ import { lessonMatches, type Lesson } from './learning.ts'
 import { TeachFix } from './TeachFix.tsx'
 import type { Proposal } from './suggestion.ts'
 import { FixPreview, RelatedTickets } from './FixPreview.tsx'
+import { preparePractice } from './practice.ts'
 import { reuseOpportunities } from './opportunities.ts'
 
 type ReviewSettings = { lifetimeDays: number; shareDefault: boolean }
@@ -192,7 +193,8 @@ const holds = {
 
 function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shareDefault, matches }: TicketProps) {
   const { article, memory, fix, blocked, language, review } = decision
-  const { connection, busy, run } = useAssistant()
+  const { connection, busy, run, setPractice } = useAssistant()
+  const practiceQuestion = useRef('')
   const [lesson, setLesson] = useState<Lesson>()
   const [examples, setExamples] = useState<Proposal['examples']>()
   const [checked, setChecked] = useState<DraftResult>()
@@ -249,7 +251,12 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
         reply.check = { ...metadata, model: trace.model, meko: trace.meko, edited: trace.edited }
         if (checked.independent) reply.reused = !trace.edited
       }
-      update(revised, !share ? 'Ticket resolved' : memory ? 'Both versions held for review' : 'Resolved and saved to memory')
+      const saved = await update(revised, !share ? 'Ticket resolved' : memory ? 'Both versions held for review' : 'Resolved and saved to memory')
+      if (saved && lesson) {
+        const candidate = practiceQuestion.current || examples?.similar
+        setPractice(candidate && candidate.trim() !== ticket.message.trim()
+          ? preparePractice(candidate, revised.memories[0], revised.memories) : undefined)
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save this review.')
     }
@@ -290,11 +297,15 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
             onResult={result => { setChecked(result); setBody(result.fix); setEditing(false); setError('') }}/>}
         {!done && unknown && <TeachFix ticket={ticket} draft={body} disabled={busy} lesson={lesson} onChange={(value, example, probes) => {
           setLesson(value)
-          if (!value || probes || example) setExamples(probes)
+          if (!value || probes || example) {
+            practiceQuestion.current = ''
+            setExamples(probes)
+          }
           if (example) setBody(example)
           setError('')
         }}/>}
-        {!done && lesson && <FixPreview ticket={ticket} state={state} draft={body} lesson={lesson} examples={examples}/>}
+        {!done && lesson && <FixPreview ticket={ticket} state={state} draft={body} lesson={lesson} examples={examples}
+          onQuestion={value => { practiceQuestion.current = value }}/>}
         {!done && checked?.independent && <small className="private-reuse">This approval records the reply only. The published fix stays unchanged.</small>}
         {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
           {memory ? 'Submit a revision for comparison' : tailored ? 'Save reusable steps to shared memory' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}

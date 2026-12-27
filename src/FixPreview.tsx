@@ -16,7 +16,10 @@ const outcomes: Record<Probe['outcome'], string> = {
 }
 
 type Target = { state: Workspace; memory: Memory }
-type Proposal = { state: Workspace; ticket: Ticket; draft: string; lesson: Lesson; examples?: Suggestion['examples'] }
+type Proposal = {
+  state: Workspace; ticket: Ticket; draft: string; lesson: Lesson; examples?: Suggestion['examples']
+  onQuestion: (value: string) => void
+}
 
 function prepare(props: Target | Proposal): Target | undefined {
   if ('memory' in props) return props
@@ -47,14 +50,21 @@ export function FixPreview(props: Target | Proposal) {
     }
   }
   const outcome = target && text.trim() ? probeFix(text, target.memory, target.state.memories) : undefined
+  function keepExample(value: string) {
+    if (!target || !('onQuestion' in props)) return
+    if (!value.trim() || probeFix(value, target.memory, target.state.memories).outcome === 'reuse') {
+      props.onQuestion(value.trim())
+    }
+  }
   return <details className="fix-probe" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><FlaskConical size={15}/>Test this fix<ChevronDown size={14}/></summary>
     {open && (target ? <>
       <div className="probe-examples row">{examples.map(([label, value]) =>
-        <button type="button" className="text-button" key={label} onClick={() => setText(value)}>{label}</button>)}
+        <button type="button" className="text-button" key={label} onClick={() => { setText(value); keepExample(value) }}>{label}</button>)}
       </div>
       <label>Try another request
         <textarea rows={2} maxLength={1500} value={text} onChange={event => setText(event.target.value)}
+          onBlur={event => keepExample(event.target.value)}
           placeholder="Describe a similar issue or an exception."/>
       </label>
       {outcome && <div className={'probe-result ' + (outcome.fix ? 'probe-pass' : 'probe-hold')} role="status">
