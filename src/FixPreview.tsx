@@ -4,6 +4,7 @@ import { tickets, type Ticket } from './data.ts'
 import { languageNames } from './languages.ts'
 import { boardExample, lessonId, type Lesson } from './learning.ts'
 import { probeFix, type Probe } from './preview.ts'
+import type { Proposal as Suggestion } from './suggestion.ts'
 import { resolveTicket, type Memory, type Workspace } from './workspace.ts'
 import './fixPreview.css'
 
@@ -15,7 +16,7 @@ const outcomes: Record<Probe['outcome'], string> = {
 }
 
 type Target = { state: Workspace; memory: Memory }
-type Proposal = { state: Workspace; ticket: Ticket; draft: string; lesson: Lesson }
+type Proposal = { state: Workspace; ticket: Ticket; draft: string; lesson: Lesson; examples?: Suggestion['examples'] }
 
 function prepare(props: Target | Proposal): Target | undefined {
   if ('memory' in props) return props
@@ -37,7 +38,9 @@ export function FixPreview(props: Target | Proposal) {
   const examples: [string, string][] = []
   if (target) {
     const { memory } = target
-    if (('ticket' in props && props.ticket.subject === boardExample.subject) || memory.articleId === lessonId(boardExample.lesson)) {
+    if ('examples' in props && props.examples) {
+      examples.push(['Similar request', props.examples.similar], ['Exception', props.examples.exception])
+    } else if (('ticket' in props && props.ticket.subject === boardExample.subject) || memory.articleId === lessonId(boardExample.lesson)) {
       examples.push(['Similar request', boardExample.repeat], ['Offline case', boardExample.repeat + ' I am working offline.'])
     } else if (sample) {
       examples.push(['Similar #' + sample.id, sample.subject + ' ' + sample.message])

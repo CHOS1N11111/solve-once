@@ -13,6 +13,7 @@ import { DraftCheck, DraftEvidence, PublishFix, useAssistant } from './Assistant
 import { draftAction, type DraftResult } from './assist.ts'
 import { lessonMatches, type Lesson } from './learning.ts'
 import { TeachFix } from './TeachFix.tsx'
+import type { Proposal } from './suggestion.ts'
 import { FixPreview, RelatedTickets } from './FixPreview.tsx'
 import { reuseOpportunities } from './opportunities.ts'
 
@@ -193,6 +194,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
   const { article, memory, fix, blocked, language, review } = decision
   const { connection, busy, run } = useAssistant()
   const [lesson, setLesson] = useState<Lesson>()
+  const [examples, setExamples] = useState<Proposal['examples']>()
   const [checked, setChecked] = useState<DraftResult>()
   const [body, setBody] = useState(fix)
   const [steps, setSteps] = useState(fix)
@@ -266,7 +268,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
       </div>
       <div className="draft-inner">
         {!done && !fix && !checked && !lesson && <div className="caution">
-          {decision.reason ? holds[decision.reason][1] : 'No guide matched. Check published fixes or ask a specialist. A manual reply stays private unless you choose to teach it.'}
+          {decision.reason ? holds[decision.reason][1] : 'No guide matched. Check published fixes or write a private reply.'}
           {review && <a className="text-button review-link" href={'#memory/' + review.id}>Review memory <ArrowUpRight size={14}/></a>}
         </div>}
         <p lang={language}>{greeting(ticket.name.split(' ')[0], language)}</p>
@@ -285,12 +287,13 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
         {!done && !checked && !blocked && ((!editing && fix) || (unknown && !lesson && !body.trim())) &&
           <DraftCheck ticket={ticket} memory={memory} evidence={fix} lookupOnly={unknown}
             onResult={result => { setChecked(result); setBody(result.fix); setEditing(false); setError('') }}/>}
-        {!done && unknown && <TeachFix ticket={ticket} draft={body} disabled={busy} lesson={lesson} onChange={(value, example) => {
+        {!done && unknown && <TeachFix ticket={ticket} draft={body} disabled={busy} lesson={lesson} onChange={(value, example, probes) => {
           setLesson(value)
+          if (!value || probes || example) setExamples(probes)
           if (example) setBody(example)
           setError('')
         }}/>}
-        {!done && lesson && <FixPreview ticket={ticket} state={state} draft={body} lesson={lesson}/>}
+        {!done && lesson && <FixPreview ticket={ticket} state={state} draft={body} lesson={lesson} examples={examples}/>}
         {!done && checked?.independent && <small className="private-reuse">This approval records the reply only. The published fix stays unchanged.</small>}
         {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
           {memory ? 'Submit a revision for comparison' : tailored ? 'Save reusable steps to shared memory' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}

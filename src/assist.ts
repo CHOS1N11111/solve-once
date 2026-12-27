@@ -6,6 +6,7 @@ import { fingerprint, memoryApprovalStore, type ApprovalStore } from './registry
 import type { ContextStore } from '../tools/meko.ts'
 import type { ModelClient, ModelUsage } from '../tools/model.ts'
 import { ModelRequestError } from './modelFailure.ts'
+import { localProposal, parseProposal, scopePrompt, type Proposal } from './suggestion.ts'
 
 export type Operations = { searches: number; writes: number; generations: number }
 export type Connection = {
@@ -22,6 +23,7 @@ export type Approved = Pick<Memory, 'id' | 'sourceId' | 'articleId' | 'agent' | 
 }
 export type AssistAction =
   | { action: 'draft' | 'restore'; ticket: Question; approved?: Approved; translation?: string }
+  | { action: 'suggest'; ticket: Question }
   | { action: 'recall'; ticket: Question }
   | { action: 'withdraw'; issue: string; digest: string }
   | { action: 'publish'; approved: Approved }
@@ -46,6 +48,7 @@ export type DraftResult = {
 }
 export type Miss = { action: 'miss'; reason: 'missing' | 'unverified' | 'ambiguous' | 'translation'; counts: DraftResult['counts']; searchMs: number }
 export type AssistResult = DraftResult | Miss | { action: 'withdraw' } | { action: 'publish'; saveMs: number }
+  | { action: 'suggest'; proposal: Proposal; usage?: ModelUsage }
 export type AssistResponse = { connection: Connection; result?: AssistResult; error?: string }
 
 export function approvedVersion(memory: Memory): Approved {
@@ -99,7 +102,7 @@ export function validAction(input: unknown, now = Date.now()): input is AssistAc
   }
   if (!shape(input, ['action', 'ticket', 'approved', 'translation'])) return false
   if (input.action === 'publish') return Object.keys(input).length === 2 && validApproval(input.approved, now)
-  if (!['draft', 'restore', 'recall'].includes(String(input.action)) || typeof input.action !== 'string'
+  if (!['draft', 'restore', 'recall', 'suggest'].includes(String(input.action)) || typeof input.action !== 'string'
     || !shape(input.ticket, ['id', 'agent', 'subject', 'message'])) return false
   const t = input.ticket as Question
   if (typeof t.id !== 'string' || !/^\d{4,10}$/.test(t.id) || !content(t.subject, 100) || !content(t.message, 1500)
@@ -108,6 +111,7 @@ export function validAction(input: unknown, now = Date.now()): input is AssistAc
   if (fixture && (fixture.subject !== t.subject || fixture.message !== t.message || fixture.agent !== t.agent)) return false
   const text = t.subject + ' ' + t.message
   const matches = findIssues(text)
+  if (input.action === 'suggest') return !matches.length && Object.keys(input).length === 2
   if (input.action === 'recall') return Object.keys(input).length === 2
   if (matches.length > 1) return false
   if (!Object.hasOwn(input, 'approved')) return (matches.length === 1 || input.action === 'restore') && !Object.hasOwn(input, 'translation')
@@ -203,6 +207,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
   const saved = new Map<string, string>()
   const revoked = new Set<string>()
   const drafts = new Map<string, Cached>()
+  const suggestions = new Map<string, Extract<AssistResult, { action: 'suggest' }>>()
   let store: ContextStore | undefined
   let stopped = false
   let busy = false
@@ -224,6 +229,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
   async function close() {
     stopped = true
     drafts.clear()
+    suggestions.clear()
     const active = store
     store = undefined
     await active?.close()
@@ -258,6 +264,27 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
     busy = true
     let stage = 'Approval check'
     try {
+      if (input.action === 'suggest') {
+        const known = suggestions.get(key)
+        if (known) return { connection: status(), result: structuredClone(known) }
+        let proposal: Proposal | undefined
+        let usage: ModelUsage | undefined
+        if (model) {
+          if (!remaining('generations')) return fail('Model limit reached. Enter the rules manually.')
+          stage = 'Rule suggestion'
+          const prompt = scopePrompt(input.ticket)
+          used.generations++
+          const answer = await model.generate(prompt.instructions, prompt.input)
+          if (stopped) return fail('Suggestion stopped.')
+          proposal = parseProposal(answer.text, input.ticket)
+          usage = answer.usage
+        } else proposal = localProposal(input.ticket)
+        if (!proposal) return fail('No reliable match rules. Enter them manually.')
+        const result = { action: 'suggest' as const, proposal, ...(usage && { usage }) }
+        if (suggestions.size >= 32) suggestions.clear()
+        suggestions.set(key, structuredClone(result))
+        return { connection: status(), result }
+      }
       const sourceDigest = approved && record && input.action !== 'publish' ? await fingerprint(record) : undefined
       if (approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) {
         drafts.delete(key)
@@ -384,7 +411,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       return { connection: status(), result }
     } catch (error) {
       try { await close() } catch { /* Do not expose remote errors. */ }
-      const message = stage === 'Draft generation' && error instanceof ModelRequestError ? error.message : stage + ' failed.'
+      const message = (stage === 'Draft generation' || stage === 'Rule suggestion') && error instanceof ModelRequestError ? error.message : stage + ' failed.'
       return fail(message + ' Session stopped without retry. Keep the local draft.')
     } finally { busy = false }
   }
