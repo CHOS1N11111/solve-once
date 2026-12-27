@@ -250,18 +250,42 @@ for (const style of ['chat', 'responses']) {
   test(`${style} model and real MCP adapters publish only the reviewed correction and reuse its exact receipt`, async t => {
     t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network attempt.'); });
     const saved: string[] = [];
+    const cloud = style === 'responses';
+    const scope = {
+      datapack_id: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null },
+      agent_id: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null },
+    };
+    const conversationIds = { 'solve-once-theo': '0123456789abcdef0123456789abcdef', 'solve-once-iris': 'abcdef0123456789abcdef0123456789' };
     const fixture = server(({ message }) => {
+      if (cloud && message?.method === 'tools/list') return Response.json({ jsonrpc: '2.0', id: message.id, result: { tools: [
+        ...['context_search', 'memory_add'].map(name => ({ name, inputSchema: {
+          type: 'object', properties: { ...scope, conversation_id: { type: 'string' },
+            ...(name === 'context_search' ? { query: { type: 'string' }, limit: { type: 'integer' } } : { text: { type: 'string' } }),
+          }, required: [name === 'context_search' ? 'query' : 'text', 'conversation_id'],
+        } })),
+        { name: 'conversation_create', inputSchema: { type: 'object', properties: { ...scope, title: { type: 'string' } } } },
+      ] } });
       if (message?.method !== 'tools/call') return undefined;
       const args = message.params!.arguments as Record<string, unknown>;
       let result: unknown;
-      if (message.params!.name === 'context_search') result = { results: {
-        memory: saved.map(memory => ({ id: 'reviewed-memory', memory })), knowledge_base: [], conversation: { hits: [], thread: [] },
-      } };
+      if (message.params!.name === 'conversation_create') {
+        assert.ok(cloud);
+        const agent = args.agent_id as keyof typeof conversationIds;
+        assert.deepEqual(args, { datapack_id: 'offline-pack', agent_id: agent });
+        assert.ok(Object.hasOwn(conversationIds, agent));
+        result = { id: conversationIds[agent], agent_id: agent, metadata: {}, title: null };
+      } else if (message.params!.name === 'context_search') result = { results: {
+        memory: saved.map(memory => ({ id: 'reviewed-memory', memory,
+          ...(cloud && { metadata: { source: 'synthetic-fixture' }, score: 0.99 }),
+        })), knowledge_base: [], conversation: { hits: [], thread: [] },
+      }, ...(cloud && { match_quality: 'exact', agent_hint: 'fixture-agent', token_savings: { saved: 12 } }) };
       else {
         assert.equal(message.params!.name, 'memory_add');
         assert.equal(typeof args.text, 'string');
         saved.push(args.text as string);
-        result = { results: [{ id: 'reviewed-memory', memory: args.text, event: 'ADD' }] };
+        result = { results: [{ id: 'reviewed-memory', memory: args.text, event: 'ADD',
+          ...(cloud && { actor_id: null, role: 'agent' }),
+        }] };
       }
       return Response.json({ jsonrpc: '2.0', id: message.id, result: {
         content: [{ type: 'text', text: JSON.stringify(result) }],
@@ -328,9 +352,23 @@ for (const style of ['chat', 'responses']) {
       assert.equal(modelCalls, 1);
       assert.deepEqual(assistant.status().used, { searches: 2, writes: 1, generations: 1 });
       const calls = fixture.requests.filter(request => request.message?.method === 'tools/call').map(request => request.message!.params!);
-      assert.deepEqual(calls.map(call => call.name), ['context_search', 'memory_add', 'context_search']);
-      assert.equal((calls[0].arguments as Record<string, unknown>).agent_id, 'solve-once-theo');
-      assert.equal((calls[2].arguments as Record<string, unknown>).agent_id, 'solve-once-iris');
+      assert.deepEqual(calls.map(call => call.name), cloud
+        ? ['conversation_create', 'context_search', 'memory_add', 'conversation_create', 'context_search']
+        : ['context_search', 'memory_add', 'context_search']);
+      const operations = calls.filter(call => call.name !== 'conversation_create');
+      assert.equal((operations[0].arguments as Record<string, unknown>).agent_id, 'solve-once-theo');
+      assert.equal((operations[2].arguments as Record<string, unknown>).agent_id, 'solve-once-iris');
+      if (cloud) {
+        for (const [index, call] of operations.entries()) {
+          const args = call.arguments as Record<string, unknown>;
+          const agent = index < 2 ? 'solve-once-theo' : 'solve-once-iris';
+          assert.equal(args.conversation_id, conversationIds[agent]);
+          assert.deepEqual(Object.keys(args).sort(), ['datapack_id', 'agent_id', 'conversation_id',
+            ...(call.name === 'context_search' ? ['query', 'limit'] : ['text']),
+          ].sort());
+        }
+        assert.equal(JSON.stringify(calls).includes(generated), false);
+      }
     } finally { await assistant.close(); }
     assert.ok(fixture.requests.every(request => request.init.signal?.aborted));
   });

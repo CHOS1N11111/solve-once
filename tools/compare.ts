@@ -4,6 +4,7 @@ import { approvedVersion, checkedText, createAssistant, draftAction, promptFor }
 import { localStore, matchesFixture } from '../src/benchmark.ts'
 import { tickets } from '../src/data.ts'
 import { ModelRequestError } from '../src/modelFailure.ts'
+import { replayMetrics, type ReplayGroup } from '../src/replayMetrics.ts'
 import { parseRunReport, runSummary, type RunReport, type RunRow } from '../src/runReport.ts'
 import { emptyWorkspace, match, resolveTicket } from '../src/workspace.ts'
 import { connectionPlan, describePlan } from './connections.ts'
@@ -196,7 +197,14 @@ export async function runComparison(
     await checkpoint('report')
     try { path = await (overrides.write ?? saveReport)(report) }
     catch { throw new Error('Could not write the comparison report.') }
-    output(JSON.stringify({ model: report.model, meko: report.meko, ...runSummary(report.rows) }, null, 2))
+    const { first, repeat, all } = replayMetrics(report)
+    const averages = (phase: ReplayGroup) => ({
+      tickets: phase.count, control: phase.avgControlMs, shared: phase.avgMs,
+    })
+    output(JSON.stringify({
+      model: report.model, meko: report.meko, ...runSummary(report.rows),
+      avgTimeMs: { first: averages(first), repeat: averages(repeat), all: averages(all) },
+    }, null, 2))
     output('Import in Insights: ' + path)
     progress.status = 'complete'
     await checkpoint('report')
@@ -207,6 +215,11 @@ export async function runComparison(
     // A failed persistence operation is never retried. Its previous atomic
     // snapshot remains available and no later provider request is started.
     if (!persistenceFailed) await checkpoint(progress.phase)
+    if (plan.meko || plan.model) {
+      const { searches, writes, generations } = progress.attempts
+      const hint = progress.phase === 'connect' && plan.meko ? ' Check Meko connectivity and tool schemas.' : ''
+      output(`Stopped at ${progress.phase} · ${progress.completed}/${progress.total} completed · attempts (search/write/model) ${searches}/${writes}/${generations}.${hint}`)
+    }
     throw error
   } finally {
     await session?.close()

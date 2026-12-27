@@ -60,17 +60,21 @@ test('first provider failure is sanitized and closes without retry', async () =>
 });
 
 test('Meko flag alone only prints a plan regardless of credentials', async () => {
-  let output = '';
-  const result = await runEvaluation(['--meko', '--pair'], {
-    env: { MEKO_API_KEY: 'private-key', MEKO_DATAPACK_ID: 'private-pack' },
-    connect: async () => { assert.fail('No connection allowed'); },
-    makeLocal: () => { assert.fail('No local execution expected'); },
-    writeReport: async () => { assert.fail('No report expected'); },
-    output: (message) => { output = message; },
-  });
-  assert.equal(result, undefined);
-  assert.match(output, /2 context searches and 1 memory write\./);
-  assert.doesNotMatch(output, /private-key|private-pack/);
+  for (const pair of [true, false]) {
+    let output = '';
+    const result = await runEvaluation(['--meko', ...(pair ? ['--pair'] : [])], {
+      env: { MEKO_API_KEY: 'private-key', MEKO_DATAPACK_ID: 'private-pack' },
+      connect: async () => { assert.fail('No connection allowed'); },
+      makeLocal: () => { assert.fail('No local execution expected'); },
+      writeReport: async () => { assert.fail('No report expected'); },
+      output: (message) => { output = message; },
+    });
+    assert.equal(result, undefined);
+    assert.match(output, pair ? /2 context searches and 1 memory write\./ : /36 context searches and 12 memory writes\./);
+    assert.match(output, /may also create up to 2 empty tracking conversations on demand per run \(1 per agent\)/);
+    assert.match(output, /No live calls made/);
+    assert.doesNotMatch(output, /private-key|private-pack/);
+  }
 });
 
 test('environment alone never enables a live connection', async () => {
@@ -90,7 +94,7 @@ test('environment alone never enables a live connection', async () => {
     },
     runId: () => 'synthetic-run',
     writeReport: async (result) => { assert.equal(result.mode, 'local'); written = true; return 'reports/synthetic.json'; },
-    output: (message) => assert.doesNotMatch(message, /private-key|private-pack/),
+    output: (message) => assert.doesNotMatch(message, /private-key|private-pack|tracking conversations/),
   });
   assert.equal(report?.mode, 'local');
   assert.equal(written, true);

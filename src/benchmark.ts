@@ -137,13 +137,28 @@ export async function benchmark(
 // be excluded, expired or withdrawn. The reviewer rules are applied after search.
 export function localCandidates(records: string[], query: string): string[] {
   const issues = new Set(findIssues(query).map(article => article.id))
-  return records.filter(text => {
+  const candidates = [...new Set([...records].reverse())].flatMap(text => {
     try {
       const { issue, lesson } = JSON.parse(text)
-      if (issues.has(issue)) return true
-      return validLesson(lesson) && lessonMatches({ ...lesson, exclusions: [] }, query)
-    } catch { return false }
-  }).reverse().slice(0, 5)
+      if (!issues.has(issue) && !(validLesson(lesson) && lessonMatches({ ...lesson, exclusions: [] }, query))) return []
+      return [{ text, issue: typeof issue === 'string' && issue.trim() ? issue : undefined }]
+    } catch { return [] }
+  })
+  if (candidates.length <= 5) return candidates.map(candidate => candidate.text)
+  // Keep each issue visible before filling remaining slots with older versions.
+  const selected = new Set<typeof candidates[number]>()
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    if (candidate.issue && seen.has(candidate.issue)) continue
+    selected.add(candidate)
+    if (candidate.issue) seen.add(candidate.issue)
+    if (selected.size === 5) break
+  }
+  for (const candidate of candidates) {
+    if (selected.size === 5) break
+    selected.add(candidate)
+  }
+  return candidates.filter(candidate => selected.has(candidate)).map(candidate => candidate.text)
 }
 
 // Create a fresh instance per run. Both agents share only this instance's saved memories.

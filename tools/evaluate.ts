@@ -7,7 +7,7 @@ import type { Report } from '../src/benchmark.ts';
 import { tickets } from '../src/data.ts';
 import { connectMeko } from './meko.ts';
 import type { ContextStore } from './meko.ts';
-import { connectionPlan } from './connections.ts';
+import { connectionPlan, conversationNotice } from './connections.ts';
 
 export interface Options { pair: boolean; meko: boolean; confirmLive: boolean }
 export interface Budget { searches: number; writes: number }
@@ -97,7 +97,7 @@ export async function runEvaluation(args: string[], overrides: Partial<Dependenc
   const options = parseOptions(args);
   const { input, budget } = createPlan(options);
   if (options.meko && !options.confirmLive) {
-    dependencies.output(`The plan covers ${input.length} synthetic tickets with at most ${budget.searches} context searches and ${budget.writes} memory write${budget.writes === 1 ? '' : 's'}. No live calls made. Add --confirm-live only after approving this usage.`);
+    dependencies.output(`The plan covers ${input.length} synthetic tickets with at most ${budget.searches} context searches and ${budget.writes} memory write${budget.writes === 1 ? '' : 's'}. ${conversationNotice} No live calls made. Add --confirm-live only after approving this usage.`);
     return;
   }
   const mode = options.meko ? 'meko' : 'local';

@@ -22,6 +22,9 @@ test('logical limits depend on scope and remain identical for simulated and requ
       assert.equal(plan.confirmed, args.includes('--confirm-live'));
       assert.deepEqual(plan.missing, []);
       assert.deepEqual(plan.issues, []);
+      const preview = describePlan(plan);
+      if (plan.meko) assert.match(preview, /may also create up to 2 empty tracking conversations on demand per run \(1 per agent\)/);
+      else assert.doesNotMatch(preview, /tracking conversations/);
     }
   }
 });

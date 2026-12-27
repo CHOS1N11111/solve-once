@@ -93,7 +93,6 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
     ['Same agent', total.hits - total.crossAgent], ['Cross-agent', total.crossAgent], ['Missed', repeat.count - total.hits],
   ]
   const maximum = Math.max(...bars.map(([, value]) => value ?? 0), 1)
-  const avgControl = rows.reduce((acc, row) => acc + (row.draftMs ?? 0), 0) / all.count
   return <section className="run-replay" aria-label={bundled ? 'Recorded evaluation replay' : 'Imported evaluation replay'}>
     <header className="rr-header row between">
       <span>{bundled ? 'Recorded' : 'Imported'} · {model ? 'Model' : 'Guide'} · {report.meko ? 'Meko' : 'Local memory'}</span>
@@ -117,7 +116,7 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
         </div>)}
         {model && <div className="rr-deltas">
           <div className="row between">Calls <b>{total.actualCalls} → {all.calls}</b></div>
-          <div className="row between">Avg. time <b>{time(avgControl)} → {time(all.avgMs)}</b></div>
+          <div className="row between">Avg. time <b>{time(all.avgControlMs)} → {time(all.avgMs)}</b></div>
           <div className="row between">Checks passed <b>{total.baselinePass} → {total.sharedPass}</b></div>
         </div>}
       </section>
@@ -127,9 +126,11 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
           <thead><tr><th>Per ticket</th><th>First ({first.count})</th><th>Repeat ({repeat.count})</th></tr></thead>
           <tbody>
             {model && <tr><th>Model tokens</th><td>{number(first.avgTokens)}</td><td>{number(repeat.avgTokens)}</td></tr>}
-            <tr><th>Service calls</th><td>{number(first.avgOps)}</td><td>{number(repeat.avgOps)}</td></tr>
-            <tr><th>Avg. time</th><td>{time(first.avgMs)}</td><td>{time(repeat.avgMs)}</td></tr>
-            <tr><th>P90 time</th><td>{time(first.p90Ms)}</td><td>{time(repeat.p90Ms)}</td></tr>
+            {model
+              ? <tr><th>Control time</th><td>{time(first.avgControlMs)}</td><td>{time(repeat.avgControlMs)}</td></tr>
+              : <tr><th>Operations</th><td>{number(first.avgOps)}</td><td>{number(repeat.avgOps)}</td></tr>}
+            <tr><th>Shared time</th><td>{time(first.avgMs)}</td><td>{time(repeat.avgMs)}</td></tr>
+            {repeat.count > 1 && <tr><th>Shared P90</th><td>{time(first.p90Ms)}</td><td>{time(repeat.p90Ms)}</td></tr>}
           </tbody>
         </table>
       </section>
@@ -141,7 +142,7 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
       <p>{total.searches} searches and {total.writes} writes.
         {model ? ' The run made ' + total.actualCalls + ' model calls including ' + total.avoidedCalls + ' control-only drafts. Shared totals exclude those drafts.' : ' This run used the guide without model calls.'}
         {withGuideCheck.length > 0 && ' ' + withGuideCheck.filter(row => row.matchedGuide).length + ' of ' + withGuideCheck.length + ' drafts repeated the guide verbatim.'}</p>
-      <p>Control time covers generation. Shared time includes search, any generation and writes. The phase table compares different tickets in the shared workflow. P90 is the 90th percentile of individual ticket times. Review time is excluded.</p>
+      <p>Control time covers generation. Shared time includes searches, writes and any required generation. Both exclude initial connection and review time.</p>
       <p>Only the original reviewed procedure was published. The replay omits prompts and replies. A dash means unavailable.</p>
     </details>
   </section>

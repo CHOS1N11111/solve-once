@@ -35,9 +35,9 @@ test('shared latency counts search and writes but excludes control-only generati
   assert.equal(sharedTime(value.rows[0]), 14)
   assert.equal(sharedTime(value.rows[1]), 2)
   assert.deepEqual(replayMetrics(value), {
-    first: { count: 1, searches: 1, writes: 1, calls: 1, avgMs: 14, p90Ms: 14, avgOps: 3, avgTokens: 10 },
-    repeat: { count: 1, searches: 1, writes: 0, calls: 0, avgMs: 2, p90Ms: 2, avgOps: 1, avgTokens: 0 },
-    all: { count: 2, searches: 2, writes: 1, calls: 1, avgMs: 8, p90Ms: 12.8, avgOps: 2, avgTokens: 5 },
+    first: { count: 1, searches: 1, writes: 1, calls: 1, avgMs: 14, avgControlMs: 10, p90Ms: 14, avgOps: 3, avgTokens: 10 },
+    repeat: { count: 1, searches: 1, writes: 0, calls: 0, avgMs: 2, avgControlMs: 10, p90Ms: 2, avgOps: 1, avgTokens: 0 },
+    all: { count: 2, searches: 2, writes: 1, calls: 1, avgMs: 8, avgControlMs: 10, p90Ms: 12.8, avgOps: 2, avgTokens: 5 },
   })
 })
 
@@ -61,6 +61,18 @@ test('p90 interpolates individual ticket latencies within the selected group wit
   assert.deepEqual(value, before)
 })
 
+test('paired times expose first-ticket overhead even when reuse speeds up the repeat', () => {
+  const value = report()
+  value.rows[0].draftMs = 30
+  value.rows[1].draftMs = 5
+  const { first, repeat, all } = replayMetrics(value)
+  assert.deepEqual([first.avgControlMs, first.avgMs], [30, 34])
+  assert.deepEqual([repeat.avgControlMs, repeat.avgMs], [5, 2])
+  assert.deepEqual([all.avgControlMs, all.avgMs], [17.5, 18])
+  const guide = replayMetrics(report(false))
+  for (const group of Object.values(guide)) assert.equal(group.avgControlMs, undefined)
+})
+
 test('a repeat miss consumes a shared generation and missing shared usage stays unavailable', () => {
   const value = report()
   delete value.rows[1].sourceId
@@ -69,6 +81,7 @@ test('a repeat miss consumes a shared generation and missing shared usage stays 
   const known = replayMetrics(value)
   assert.equal(known.repeat.calls, 1)
   assert.equal(known.repeat.avgMs, 12)
+  assert.equal(known.repeat.avgControlMs, 10)
   assert.equal(known.repeat.avgOps, 2)
   assert.equal(known.repeat.avgTokens, 10)
   delete value.rows[1].usage

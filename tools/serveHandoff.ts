@@ -5,6 +5,7 @@ import { preview } from 'vite';
 import { localStore } from '../src/benchmark.ts';
 import { createHandoff } from '../src/handoff.ts';
 import type { HandoffAction } from '../src/handoff.ts';
+import { conversationNotice } from './connections.ts';
 import { budgetStore, requireMekoQuota } from './evaluate.ts';
 import { connectMeko } from './meko.ts';
 
@@ -88,7 +89,7 @@ export async function handleHandoffRequest(request: HandoffRequest, response: Ha
 export async function serveHandoff(args: string[], env: Record<string, string | undefined> = process.env): Promise<void> {
   const options = parseHandoffOptions(args);
   if (options.meko && !options.confirmLive) {
-    console.log('The plan covers one synthetic handoff pair with at most 2 context searches and 1 memory write. No live calls made. Add --confirm-live only after approving this usage.');
+    console.log(`The plan covers one synthetic handoff pair with at most 2 context searches and 1 memory write. ${conversationNotice} No live calls made. Add --confirm-live only after approving this usage.`);
     return;
   }
   const mode: Mode = options.meko ? 'meko' : 'local';

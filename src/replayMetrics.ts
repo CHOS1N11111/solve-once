@@ -3,7 +3,7 @@ import { parseRunReport, type RunReport, type RunRow } from './runReport.ts'
 
 export type ReplayGroup = {
   count: number; searches: number; writes: number; calls: number
-  avgMs?: number; p90Ms?: number; avgOps?: number; avgTokens?: number
+  avgMs?: number; avgControlMs?: number; p90Ms?: number; avgOps?: number; avgTokens?: number
 }
 export type ReplayMetrics = { first: ReplayGroup; repeat: ReplayGroup; all: ReplayGroup }
 
@@ -11,8 +11,8 @@ export function sharedTime(row: RunRow): number {
   return row.searchMs + (row.sourceId !== undefined ? 0 : row.draftMs ?? 0) + (row.writeMs ?? 0)
 }
 
-// The caller supplies a parsed report. Groups describe the shared workflow;
-// drafts generated only for the control do not consume shared calls or tokens.
+// Compare the same tickets in each phase. A control-only draft contributes
+// to the control time but never to shared time, calls or tokens.
 export function replayMetrics(report: RunReport): ReplayMetrics {
   const observations = report.rows.map(row => ({ row, ms: sharedTime(row) }))
   const group = (items: typeof observations): ReplayGroup => {
@@ -31,6 +31,7 @@ export function replayMetrics(report: RunReport): ReplayMetrics {
     return {
       count, searches, writes, calls,
       avgMs: times.reduce((sum, time) => sum + time, 0) / count, p90Ms,
+      ...(report.model ? { avgControlMs: rows.reduce((sum, row) => sum + row.draftMs!, 0) / count } : {}),
       avgOps: (searches + writes + calls) / count,
       ...(measuredTokens ? { avgTokens: generations.reduce((sum, row) => sum + row.usage!.totalTokens, 0) / count } : {}),
     }

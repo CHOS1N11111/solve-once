@@ -52,6 +52,7 @@ test('unconfirmed Meko handoff prints the existing plan without starting a serve
   await serveHandoff(['--meko'], {});
   assert.equal(messages.length, 1);
   assert.match(messages[0], /2 context searches and 1 memory write/);
+  assert.match(messages[0], /may also create up to 2 empty tracking conversations on demand per run \(1 per agent\)/);
   assert.match(messages[0], /No live calls made/);
 });
 

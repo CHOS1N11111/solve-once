@@ -35,7 +35,7 @@ The static demo stores the inbox, published records and approval fingerprints se
 
 For a different unknown ticket, enter a reply and enable **Teach the team a new issue**. Give it a title and 2–5 distinct conditions, one per line. Every line must match the original ticket. Use `|` for alternatives on a line and enter up to five exclusions. The [matcher](src/learning.ts) supports explicit synonyms and common negations. It cannot infer a new synonym or interpret arbitrary prose. Manual replies remain private by default. Ambiguous tickets require review.
 
-The [independent search](http://127.0.0.1:5173/#handoff/lookup) accepts free-form questions and never generates a fallback answer. It checks the exact record, current SHA-256 approval fingerprint, issue scope, language and expiry. Conflicting matches, exclusions and missing approvals lead to review. The local index keeps up to 128 records and five results per search. Use a fresh browser profile or reset the demo for a clean rehearsal.
+The [independent search](http://127.0.0.1:5173/#handoff/lookup) accepts free-form questions and never generates a fallback answer. It checks the exact record, current SHA-256 approval fingerprint, issue scope, language and expiry. Conflicting matches, exclusions and missing approvals lead to review. The local index keeps up to 128 records and five results per search. It removes exact duplicates and gives different issues priority over older revisions of the same fix. Use a fresh browser profile or reset the demo for a clean rehearsal.
 
 Click the **AR** avatar to open the fictional **Alex Rivers** account menu. [Profile](http://127.0.0.1:5173/#profile) shows your reviews, active shared solutions and escalations, excluding preloaded sample reviews. Edit the demo name and bio or open **Settings**. Changes stay in this browser without creating an account.
 
@@ -80,7 +80,7 @@ Copy [.env.example](.env.example) to the ignored `.env.local` file or set proces
 | `MEKO_API_KEY`, `MEKO_DATAPACK_ID` | [Meko API key](https://docs.mekodata.ai/use-meko/api-keys/) and a dedicated test datapack. Iris and Theo use distinct agent IDs within the same account. |
 | `MEKO_FREE_SEARCHES`, `MEKO_FREE_WRITES` | Whole numbers of remaining free operations verified manually before each run. Missing, invalid or insufficient values block startup. |
 
-Check the account's current usage and [Meko pricing](https://mekodata.ai/pricing/) before entering these counts. They limit a single process. They cannot track concurrent sessions, verify provider billing or reserve an account balance. Count tool calls separately from MCP setup and discovery. A completed write can persist if a later operation fails.
+Check [Meko usage quotas](https://docs.mekodata.ai/reference/mcp-server/#usage-quotas) and [pricing](https://mekodata.ai/pricing/) before entering these counts. Use the remaining `context_search` allowance for searches. The Usage page omits that meter. Track those calls separately from memory and knowledge base searches, and use a conservative lower bound if needed. These limits apply to one process and cannot reserve an account balance or track concurrent sessions. A completed write can persist if a later operation fails.
 
 ### Preview usage
 
@@ -94,6 +94,8 @@ These commands print a checklist without contacting either service. Omit `--mode
 | Isolated handoff | `npm run handoff -- --meko` | 2 | 1 | 0 |
 | Context benchmark | `npm run evaluate -- --meko --pair` | 2 | 1 | 0 |
 | Full context benchmark | `npm run evaluate -- --meko` | 36 | 12 | 0 |
+
+If a tool requires `conversation_id`, the adapter opens one empty Meko conversation per active agent on first use, up to two per run. It reuses that ID for the agent's later operations. Setup and discovery are separate from the counts above. SolveOnce never calls `conversation_add_message`.
 
 After checking the plan, append `--confirm-live` to the chosen command to enable the requested services. Automated runs start immediately. The interactive desk binds to loopback and waits for explicit actions. Reloading or resetting the inbox leaves server counters intact. Service errors stop a session without an automatic retry.
 
@@ -110,7 +112,7 @@ The local Node desk keeps its index in memory until shutdown. A Meko-enabled des
 
 Normal draft checks refresh a cached miss after 30 seconds. **Restore checked draft** can recover a current cached draft when the search limit has been reached. Verified drafts are checked against the approval store again before inbox approval. A fresh lookup always performs its own search for an eligible ticket.
 
-Use fictional ticket text and solutions. The adapters have offline protocol tests. Provider compatibility, deployed Meko schemas and indexing delays still require a live run.
+Use fictional ticket text and solutions. The adapter checks that a returned memory matches the reviewed text before registering the approval. A later search must retrieve the same record independently. Indexing delays can still cause a miss.
 
 ## Compare and replay a session
 
@@ -122,6 +124,8 @@ npm run compare -- --full
 Both commands above are offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run has a fresh identifier. Retrieval requests carry only the question and agent metadata. Only the pre-reviewed fixture solution for the first ticket in each family is written. Generated drafts never become automatic approvals.
 
 When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. Actual model calls include those control requests. Calls avoided describe the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. The independent English action checks can reject valid paraphrases.
+
+The CLI reports mean time per ticket in `avgTimeMs` for first encounters, repeats and the whole run. Control time covers generation. Shared time includes search, any required generation and writes. Opening an agent's conversation counts toward its first operation. Initial MCP connection, discovery and human review are excluded. A faster repeat can coincide with a slower overall run.
 
 Confirmed service comparisons create a local `reports/progress-*.json` snapshot. It records phase, completed tickets, attempted operations and reported token totals. A pending or unreported generation counts as unknown usage. A truncated draft is discarded, but its reported usage still counts. The snapshot excludes prompts, answers and credentials. Inspect it after an interruption before planning another run. It cannot resume an interrupted run or determine provider billing.
 

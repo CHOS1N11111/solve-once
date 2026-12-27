@@ -203,6 +203,9 @@ for (const [label, response] of invalidSearches) {
 for (const response of [{}, { status: 'failed' }, { success: false }, { status: 'success', error: 'secret' }, { status: 'success', data: { failed: true } }, { results: [] }, { results: [{ id: 'm1', memory: 'Fact', event: 'NONE' }] },
   { status: 'success' }, { success: true, data: {} }, { status: 'ok', data: { id: '' } },
   { status: 'success', data: { id: 'm1' }, results: {} }, { status: 'success', detail: { message: 'Write failed.' } },
+  { results: [{ id: 'm1', memory: 'Fact ', event: 'ADD' }] },
+  { results: [{ id: 'm1', memory: 'Fact', event: 'ADD' }, { id: 'm2', memory: 'Other', event: 'ADD' }] },
+  { success: true, data: { id: 'm1', memory: 'Other' } },
 ]) {
   test(`rejects unconfirmed memory save ${JSON.stringify(response)}`, async () => {
     const client = new FakeClient();

@@ -44,28 +44,66 @@ function payload(response: unknown): ObjectValue {
   return object(JSON.parse(content.text));
 }
 
-function validateTools(response: unknown): void {
+type Operation = 'context_search' | 'memory_add';
+
+function acceptsInput(key: string, raw: unknown): boolean {
+  const property = object(raw);
+  if (key === 'limit') return property.type === 'integer' || property.type === 'number';
+  if (property.type !== undefined) return property.type === 'string';
+  // Cloud declares optional scope IDs as a union of string and null.
+  if (!Array.isArray(property.anyOf)) return false;
+  const types = property.anyOf.map(option => object(option).type);
+  return types.includes('string') && types.every(type => type === 'string' || type === 'null');
+}
+
+function validateTools(response: unknown): Set<Operation> {
   const result = object(response);
   if (!Array.isArray(result.tools) || result.nextCursor !== undefined) throw new Error('Incomplete tool list.');
-  for (const [name, supplied] of [
-    ['context_search', ['datapack_id', 'agent_id', 'query', 'limit']],
-    ['memory_add', ['datapack_id', 'agent_id', 'text']],
-  ] as const) {
-    const matches = result.tools.filter((entry) => object(entry).name === name);
+  const tools = result.tools;
+  const traced = new Set<Operation>();
+  function check(name: Operation | 'conversation_create', extra: string[]) {
+    const matches = tools.filter((entry) => object(entry).name === name);
     if (matches.length !== 1) throw new Error('Required tool unavailable.');
     const schema = object(object(matches[0]).inputSchema);
     const properties = object(schema.properties);
     if (schema.type !== 'object') throw new Error('Unsupported tool schema.');
-    for (const key of supplied) {
-      const property = object(properties[key]);
-      if (property.type !== (key === 'limit' ? 'integer' : 'string') && !(key === 'limit' && property.type === 'number')) {
-        throw new Error('Unsupported tool input.');
-      }
+    const supplied = ['datapack_id', 'agent_id', ...extra];
+    const required = schema.required === undefined ? [] : schema.required;
+    if (!Array.isArray(required)) throw new Error('Unsupported required inputs.');
+    if (name !== 'conversation_create' && required.includes('conversation_id')) {
+      traced.add(name);
+      supplied.push('conversation_id');
     }
-    if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.some((key) => typeof key !== 'string' || !(supplied as readonly string[]).includes(key)))) {
+    for (const key of supplied) {
+      if (!acceptsInput(key, properties[key])) throw new Error('Unsupported tool input.');
+    }
+    if (required.some(key => typeof key !== 'string' || !supplied.includes(key))) {
       throw new Error('Unsupported required tool input.');
     }
   }
+  check('context_search', ['query', 'limit']);
+  check('memory_add', ['text']);
+  if (traced.size) check('conversation_create', []);
+  return traced;
+}
+
+type Scope = { datapack_id: string; agent_id: string };
+
+async function createConversation(client: ToolClient, scope: Scope, assigned: Set<string>): Promise<string> {
+  const result = payload(await client.callTool({ name: 'conversation_create', arguments: scope }));
+  assertNoFailure(result);
+  const record = result.data === undefined ? result : object(result.data);
+  const id = record.id ?? record.conversation_id;
+  if (!nonempty(id) || !/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(id) ||
+      (record.conversation_id != null && record.conversation_id !== id) ||
+      (record.agent_id != null && record.agent_id !== scope.agent_id) ||
+      (record.datapack_id != null && record.datapack_id !== scope.datapack_id)) {
+    throw new Error('Invalid conversation.');
+  }
+  const key = id.replaceAll('-', '').toLowerCase();
+  if (assigned.has(key)) throw new Error('Conversation already assigned.');
+  assigned.add(key);
+  return id;
 }
 
 export async function createMekoStore(client: ToolClient, datapackId: string): Promise<ContextStore> {
@@ -80,21 +118,34 @@ export async function createMekoStore(client: ToolClient, datapackId: string): P
     try { await close(); } catch { /* Preserve the sanitized operation error. */ }
     throw new Error(message);
   };
+  let traced: Set<Operation>;
   try {
     if (!nonempty(datapackId)) throw new Error('Invalid datapack.');
-    validateTools(await client.listTools());
+    traced = validateTools(await client.listTools());
   } catch {
     return fail('Meko tool discovery failed.');
+  }
+  // Share the in-flight creation, never the conversation between agents.
+  const conversations = new Map<Actor, Promise<string>>();
+  const assigned = new Set<string>();
+  async function call(actor: Actor, name: Operation, args: ObjectValue) {
+    const scope = { datapack_id: datapackId, agent_id: agentId(actor) };
+    if (traced.has(name)) {
+      let pending = conversations.get(actor);
+      if (!pending) {
+        pending = createConversation(client, scope, assigned);
+        conversations.set(actor, pending);
+      }
+      args.conversation_id = await pending;
+      if (closed) throw new Error('Closed during conversation setup.');
+    }
+    return payload(await client.callTool({ name, arguments: { ...scope, ...args } }));
   }
   return {
     async search(actor, query) {
       try {
         if (closed || !nonempty(query)) throw new Error('Invalid search.');
-        const result = payload(await client.callTool({
-          name: 'context_search',
-          arguments: { datapack_id: datapackId, agent_id: agentId(actor), query, limit: 5 },
-        }));
-        return parseSearch(result);
+        return parseSearch(await call(actor, 'context_search', { query, limit: 5 }));
       } catch {
         return fail('Meko context search failed.');
       }
@@ -102,11 +153,7 @@ export async function createMekoStore(client: ToolClient, datapackId: string): P
     async save(actor, text) {
       try {
         if (closed || !nonempty(text)) throw new Error('Invalid memory.');
-        const result = payload(await client.callTool({
-          name: 'memory_add',
-          arguments: { datapack_id: datapackId, agent_id: agentId(actor), text },
-        }));
-        validateSave(result);
+        validateSave(await call(actor, 'memory_add', { text }), text);
       } catch {
         return fail('Meko memory save failed.');
       }
@@ -188,22 +235,20 @@ function parseSearch(result: ObjectValue): { memory: string[]; knowledge: string
   return { memory: bucket(sources.memory, true), knowledge: bucket(sources.knowledge_base), conversations: bucket(sources.conversation) };
 }
 
-function validateSave(result: ObjectValue): void {
+function validateSave(result: ObjectValue, text: string): void {
   assertNoFailure(result);
   if (result.results !== undefined && !Array.isArray(result.results)) throw new Error('Unconfirmed save.');
   if (Array.isArray(result.results)) {
-    if (result.results.length === 0) throw new Error('Unconfirmed save.');
-    for (const value of result.results) {
-      const memory = object(value);
-      assertNoFailure(memory);
-      if (!nonempty(memory.id) || !nonempty(memory.memory) || memory.event !== 'ADD') throw new Error('Unconfirmed save.');
-    }
+    // One reviewed publication must be retrievable as one exact record.
+    if (result.results.length !== 1) throw new Error('Unconfirmed save.');
+    const memory = object(result.results[0]);
+    if (!nonempty(memory.id) || memory.memory !== text || memory.event !== 'ADD') throw new Error('Unconfirmed save.');
     return;
   }
   if (result.status !== 'ok' && result.status !== 'success' && result.success !== true) throw new Error('Missing save status.');
   const receipt = result.data !== undefined ? object(result.data) : result;
   assertNoFailure(receipt);
-  if (!nonempty(receipt.id)) throw new Error('Unconfirmed save.');
+  if (!nonempty(receipt.id) || (receipt.memory !== undefined && receipt.memory !== text)) throw new Error('Unconfirmed save.');
 }
 
 export async function connectMeko(apiKey: string, datapackId: string, options: { fetch?: FetchLike } = {}): Promise<ContextStore> {

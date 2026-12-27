@@ -1,4 +1,5 @@
 export type Limits = { searches: number; writes: number; generations: number };
+export const conversationNotice = 'Meko may also create up to 2 empty tracking conversations on demand per run (1 per agent).';
 export type ConnectionPlan = {
   model: boolean;
   meko: boolean;
@@ -75,7 +76,7 @@ export function describePlan(plan: ConnectionPlan): string {
       ? `Model requested. Maximum real model generations would be ${plan.limits.generations}. Required fields are LLM_API_KEY, LLM_BASE_URL and LLM_MODEL.`
       : 'Model disabled. Simulated generations are not real model calls.',
     plan.meko
-      ? `Meko requested. Maximum real Meko usage would be ${plan.limits.searches} searches and ${writes}. Required fields are MEKO_API_KEY, MEKO_DATAPACK_ID, MEKO_FREE_SEARCHES and MEKO_FREE_WRITES. Manually verify remaining free operations before setting the free-operation fields. This checklist cannot verify cloud pricing or quota.`
+      ? `Meko requested. Maximum real Meko usage would be ${plan.limits.searches} searches and ${writes}. ${conversationNotice} Required fields are MEKO_API_KEY, MEKO_DATAPACK_ID, MEKO_FREE_SEARCHES and MEKO_FREE_WRITES. Manually verify remaining free operations before setting the free-operation fields. This checklist cannot verify cloud pricing or quota.`
       : 'Meko disabled. Local searches and writes are not real Meko calls.',
     plan.missing.length ? `Missing fields are ${plan.missing.join(', ')}.` : 'No required fields are missing.',
     ...plan.issues,
