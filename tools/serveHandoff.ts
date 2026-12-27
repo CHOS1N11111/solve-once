@@ -7,7 +7,7 @@ import { createHandoff } from '../src/handoff.ts';
 import type { HandoffAction } from '../src/handoff.ts';
 import { conversationNotice } from './connections.ts';
 import { budgetStore, requireMekoQuota } from './evaluate.ts';
-import { connectMeko } from './meko.ts';
+import { connectMeko, traceMeko } from './meko.ts';
 
 const host = '127.0.0.1:4174';
 const origin = `http://${host}`;
@@ -97,7 +97,7 @@ export async function serveHandoff(args: string[], env: Record<string, string | 
   const datapackId = env.MEKO_DATAPACK_ID;
   checkHandoffEnvironment(options, env);
   const session = createHandoff(async () => budgetStore(
-    options.meko ? await connectMeko(apiKey!, datapackId!) : localStore(),
+    options.meko ? await connectMeko(apiKey!, datapackId!, { onTrace: traceMeko() }) : localStore(),
     { searches: 2, writes: 1 },
   ), randomUUID());
   try {

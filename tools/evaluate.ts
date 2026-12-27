@@ -5,7 +5,7 @@ import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { benchmark, localStore } from '../src/benchmark.ts';
 import type { Report } from '../src/benchmark.ts';
 import { tickets } from '../src/data.ts';
-import { connectMeko } from './meko.ts';
+import { connectMeko, traceMeko } from './meko.ts';
 import type { ContextStore } from './meko.ts';
 import { connectionPlan, conversationNotice } from './connections.ts';
 
@@ -107,7 +107,7 @@ export async function runEvaluation(args: string[], overrides: Partial<Dependenc
     const datapackId = dependencies.env.MEKO_DATAPACK_ID;
     if (!apiKey?.trim() || !datapackId?.trim()) throw new Error('MEKO_API_KEY and MEKO_DATAPACK_ID are required.');
     requireMekoQuota(dependencies.env, options.pair ? 'pair' : 'full');
-    source = await dependencies.connect(apiKey, datapackId);
+    source = await dependencies.connect(apiKey, datapackId, { onTrace: traceMeko(dependencies.output) });
   } else source = dependencies.makeLocal();
   const store = budgetStore(source, budget);
   let report: Report;

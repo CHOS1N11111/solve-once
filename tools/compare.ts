@@ -8,7 +8,7 @@ import { replayMetrics, type ReplayGroup } from '../src/replayMetrics.ts'
 import { parseRunReport, runSummary, type RunReport, type RunRow } from '../src/runReport.ts'
 import { emptyWorkspace, match, resolveTicket } from '../src/workspace.ts'
 import { connectionPlan, describePlan } from './connections.ts'
-import { connectMeko } from './meko.ts'
+import { connectMeko, traceMeko } from './meko.ts'
 import { createModelClient, type ModelClient, type ModelUsage } from './model.ts'
 import { createProgressWriter, type ProgressPhase, type RunProgress } from './progress.ts'
 
@@ -115,7 +115,9 @@ export async function runComparison(
     session = createAssistant({
       connect: async () => {
         await checkpoint('connect')
-        const store = plan.meko ? await connect(env.MEKO_API_KEY!.trim(), env.MEKO_DATAPACK_ID!.trim()) : localStore()
+        const store = plan.meko ? await connect(env.MEKO_API_KEY!.trim(), env.MEKO_DATAPACK_ID!.trim(), {
+          onTrace: traceMeko(output, () => progress.ticketId),
+        }) : localStore()
         return {
           async search(agent, query) {
             progress.attempts.searches++
@@ -186,7 +188,8 @@ export async function runComparison(
         progress.completed = rows.length
         await checkpoint('ticket')
         if (persist && !injected) {
-          output(`Completed ${progress.completed}/${progress.total} · #${ticket.id} · ${hit ? 'verified reuse' : 'first draft or fallback'} · ${progress.attempts.generations} model requests`)
+          const decision = hit ? 'verified reuse from #' + result.sourceId : prior ? 'fallback' : 'first draft'
+          output(`Completed ${progress.completed}/${progress.total} · #${ticket.id} · ${decision} · ${progress.attempts.generations} model requests`)
         }
       }
     } finally { await session.close() }

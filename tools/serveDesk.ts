@@ -4,7 +4,7 @@ import { preview } from 'vite';
 import { createAssistant, validAction } from '../src/assist.ts';
 import { localStore } from '../src/benchmark.ts';
 import { connectionPlan, describePlan } from './connections.ts';
-import { connectMeko } from './meko.ts';
+import { connectMeko, traceMeko } from './meko.ts';
 import { createModelClient, type ModelClient } from './model.ts';
 import { fileApprovalStore } from './approvalStore.ts';
 import { memoryApprovalStore } from '../src/registry.ts';
@@ -83,7 +83,9 @@ export async function serveDesk(args: string[], env: Record<string, string | und
   }
   if (plan.missing.length || plan.issues.length) throw new Error('Desk configuration is incomplete or invalid. Run the preview checklist without --confirm-live.');
   const session = createAssistant({
-    connect: () => plan.meko ? connectMeko(env.MEKO_API_KEY!.trim(), env.MEKO_DATAPACK_ID!.trim()) : Promise.resolve(localStore()),
+    connect: () => plan.meko
+      ? connectMeko(env.MEKO_API_KEY!.trim(), env.MEKO_DATAPACK_ID!.trim(), { onTrace: traceMeko() })
+      : Promise.resolve(localStore()),
     model, meko: plan.meko, limits: plan.limits, skipEmptySearch: true,
     approvals: plan.meko
       ? fileApprovalStore(fileURLToPath(new URL('../.approvals/', import.meta.url)), env.MEKO_DATAPACK_ID!.trim())

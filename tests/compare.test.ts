@@ -246,6 +246,37 @@ test('missing provider usage remains missing and prevents invented token savings
   assert.equal(h.calls.generations, 2)
 })
 
+test('operation traces identify synthetic tickets without exposing the provider payload or changing reports', async () => {
+  const h = harness()
+  const report = await runComparison(['--meko', '--confirm-live'], env, {
+    ...h.overrides,
+    async connect(_key, _pack, options) {
+      const store = await h.overrides.connect()
+      return {
+        ...store,
+        async search(actor, query) {
+          const found = await store.search(actor, query)
+          const event = {
+            actor, operation: 'context_search' as const, sequence: h.calls.searches, outcome: 'ok' as const, elapsedMs: 12.2,
+            counts: { memory: found.memory.length, knowledge: 0, conversations: 0, detail: env.MEKO_API_KEY },
+            query, content: found.memory, providerId: env.MEKO_DATAPACK_ID,
+          }
+          options?.onTrace?.(event)
+          return found
+        },
+      }
+    },
+  })
+  assert.deepEqual(h.output.slice(0, 2), [
+    'Meko 1 · #1024 · Theo · context_search · ok · 12 ms · 0 memory · 0 knowledge · 0 conversations',
+    'Meko 2 · #1048 · Iris · context_search · ok · 12 ms · 1 memory · 0 knowledge · 0 conversations',
+  ])
+  assert.equal(report?.rows[1].sourceId, '1024')
+  assert.doesNotMatch(JSON.stringify(report), /context_search|providerId|PRIVATE_/)
+  assert.equal(h.calls.searches, 2)
+  assert.equal(h.calls.saves, 1)
+})
+
 test('Meko can be used with fixture responses while the model remains disabled', async () => {
   const h = harness()
   const report = await runComparison(['--meko', '--confirm-live'], env, h.overrides)

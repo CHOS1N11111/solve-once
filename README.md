@@ -99,6 +99,8 @@ These commands print a checklist without contacting either service. Omit `--mode
 
 If a tool requires `conversation_id`, the adapter opens one empty Meko conversation per active agent on first use, up to two per run. It reuses that ID for the agent's later operations. Setup and discovery are separate from the counts above. SolveOnce never calls `conversation_add_message`.
 
+The Node terminal shows each Meko operation in request order by sequence number, with the agent, outcome, elapsed time and search hit counts. Conversation setup has its own timing. The comparison also shows the synthetic ticket number and the source of each verified reuse. Traces omit conversations, queries, answers, provider IDs and credentials. They add no requests or fields to the replay.
+
 After checking the plan, append `--confirm-live` to the chosen command to enable the requested services. Automated runs start immediately. The interactive desk binds to loopback and waits for explicit actions. Reloading or resetting the inbox leaves server counters intact. Service errors stop a session without an automatic retry.
 
 To try a model with local memory, build the app and preview the session with `npm run desk -- --model`. Start it with `npm run desk -- --model --confirm-live`, open [ticket #1047](http://127.0.0.1:4175/?desk=1#inbox/1047) and confirm the context check. Opening the page alone makes no model request. Searches and writes stay local.

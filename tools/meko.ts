@@ -3,6 +3,33 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 
 export type Actor = 'Iris' | 'Theo';
+export type MekoTrace = {
+  operation: 'conversation_create' | 'context_search' | 'memory_add';
+  actor: Actor;
+  sequence: number;
+  outcome: 'ok' | 'failed';
+  elapsedMs: number;
+  counts?: { memory: number; knowledge: number; conversations: number };
+};
+type TraceOptions = { onTrace?: (event: MekoTrace) => void };
+
+// Project individual fields so provider data never reaches the terminal.
+export function traceMeko(write: (line: string) => void = console.error, ticket?: () => string | undefined) {
+  return ({ sequence, actor, operation, outcome, elapsedMs, counts }: MekoTrace) => {
+    if (!Number.isSafeInteger(sequence) || sequence < 1 || !Number.isFinite(elapsedMs) || elapsedMs < 0 ||
+        (actor !== 'Iris' && actor !== 'Theo') || (outcome !== 'ok' && outcome !== 'failed') ||
+        !['conversation_create', 'context_search', 'memory_add'].includes(operation)) return;
+    const id = ticket?.();
+    const fields = ['Meko ' + sequence, ...(id && /^\d{4}$/.test(id) ? ['#' + id] : []),
+      actor, operation, outcome, Math.round(elapsedMs) + ' ms'];
+    if (operation === 'context_search' && outcome === 'ok' && counts &&
+        [counts.memory, counts.knowledge, counts.conversations].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      fields.push(counts.memory + ' memory', counts.knowledge + ' knowledge', counts.conversations + ' conversations');
+    }
+    write(fields.join(' · '));
+  };
+}
+
 export interface ContextStore {
   search(agent: Actor, query: string): Promise<{ memory: string[]; knowledge: string[]; conversations: string[] }>;
   save(agent: Actor, text: string): Promise<void>;
@@ -89,8 +116,7 @@ function validateTools(response: unknown): Set<Operation> {
 
 type Scope = { datapack_id: string; agent_id: string };
 
-async function createConversation(client: ToolClient, scope: Scope, assigned: Set<string>): Promise<string> {
-  const result = payload(await client.callTool({ name: 'conversation_create', arguments: scope }));
+function conversationId(result: ObjectValue, scope: Scope, assigned: Set<string>): string {
   assertNoFailure(result);
   const record = result.data === undefined ? result : object(result.data);
   const id = record.id ?? record.conversation_id;
@@ -106,7 +132,7 @@ async function createConversation(client: ToolClient, scope: Scope, assigned: Se
   return id;
 }
 
-export async function createMekoStore(client: ToolClient, datapackId: string): Promise<ContextStore> {
+export async function createMekoStore(client: ToolClient, datapackId: string, options: TraceOptions = {}): Promise<ContextStore> {
   let closed = false;
   const close = async () => {
     if (!closed) {
@@ -128,24 +154,47 @@ export async function createMekoStore(client: ToolClient, datapackId: string): P
   // Share the in-flight creation, never the conversation between agents.
   const conversations = new Map<Actor, Promise<string>>();
   const assigned = new Set<string>();
-  async function call(actor: Actor, name: Operation, args: ObjectValue) {
+  let sequence = 0;
+  function emit(event: MekoTrace) {
+    // Observers never control requests, expose their errors or create unhandled rejections.
+    try { void Promise.resolve(options.onTrace?.(event)).catch(() => {}); } catch { /* Ignore observer errors. */ }
+  }
+  async function invoke<T>(actor: Actor, operation: MekoTrace['operation'], args: ObjectValue,
+    parse: (result: ObjectValue) => T, counts?: (result: T) => MekoTrace['counts']): Promise<T> {
+    const current = ++sequence;
+    const started = performance.now();
+    try {
+      const result = parse(payload(await client.callTool({ name: operation, arguments: args })));
+      const observed = counts?.(result);
+      emit({ operation, actor, sequence: current, outcome: 'ok', elapsedMs: performance.now() - started,
+        ...(observed && { counts: observed }) });
+      return result;
+    } catch (error) {
+      emit({ operation, actor, sequence: current, outcome: 'failed', elapsedMs: performance.now() - started });
+      throw error;
+    }
+  }
+  async function call<T>(actor: Actor, name: Operation, args: ObjectValue,
+    parse: (result: ObjectValue) => T, counts?: (result: T) => MekoTrace['counts']) {
     const scope = { datapack_id: datapackId, agent_id: agentId(actor) };
     if (traced.has(name)) {
       let pending = conversations.get(actor);
       if (!pending) {
-        pending = createConversation(client, scope, assigned);
+        pending = invoke(actor, 'conversation_create', scope, result => conversationId(result, scope, assigned));
         conversations.set(actor, pending);
       }
       args.conversation_id = await pending;
       if (closed) throw new Error('Closed during conversation setup.');
     }
-    return payload(await client.callTool({ name, arguments: { ...scope, ...args } }));
+    return invoke(actor, name, { ...scope, ...args }, parse, counts);
   }
   return {
     async search(actor, query) {
       try {
         if (closed || !nonempty(query)) throw new Error('Invalid search.');
-        return parseSearch(await call(actor, 'context_search', { query, limit: 5 }));
+        return await call(actor, 'context_search', { query, limit: 5 }, parseSearch, result => ({
+          memory: result.memory.length, knowledge: result.knowledge.length, conversations: result.conversations.length,
+        }));
       } catch {
         return fail('Meko context search failed.');
       }
@@ -153,7 +202,7 @@ export async function createMekoStore(client: ToolClient, datapackId: string): P
     async save(actor, text) {
       try {
         if (closed || !nonempty(text)) throw new Error('Invalid memory.');
-        validateSave(await call(actor, 'memory_add', { text }), text);
+        await call(actor, 'memory_add', { text }, result => validateSave(result, text));
       } catch {
         return fail('Meko memory save failed.');
       }
@@ -251,7 +300,7 @@ function validateSave(result: ObjectValue, text: string): void {
   if (!nonempty(receipt.id) || (receipt.memory !== undefined && receipt.memory !== text)) throw new Error('Unconfirmed save.');
 }
 
-export async function connectMeko(apiKey: string, datapackId: string, options: { fetch?: FetchLike } = {}): Promise<ContextStore> {
+export async function connectMeko(apiKey: string, datapackId: string, options: { fetch?: FetchLike } & TraceOptions = {}): Promise<ContextStore> {
   if (!nonempty(apiKey) || !nonempty(datapackId)) throw new Error('Meko credentials and datapack are required.');
   const client = new Client({ name: 'solve-once', version: '0.1.0' });
   // Background SSE failures must also stop the session rather than leave a
@@ -295,7 +344,7 @@ export async function connectMeko(apiKey: string, datapackId: string, options: {
       listTools: () => client.listTools({}, requestOptions),
       callTool: (input) => client.callTool(input, undefined, requestOptions),
       close: () => client.close(),
-    }, datapackId);
+    }, datapackId, options);
   } catch {
     try { await client.close(); } catch { /* Preserve the sanitized connection error. */ }
     throw new Error('Meko connection failed.');
