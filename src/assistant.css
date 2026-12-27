@@ -12,7 +12,12 @@
 .check-draft button { font-size: 12.5px }
 .check-draft small { font-size: 11.5px }
 .draft-switch { margin-top: 10px }
-.draft-evidence { display: grid; line-height: 1.5; gap: 3px }
+.draft-evidence { line-height: 1.5 }
+.draft-evidence summary { cursor: pointer; list-style: none }
+.draft-evidence summary::-webkit-details-marker { display: none }
+.draft-evidence summary svg:last-child { margin-left: auto }
+.draft-evidence[open] summary svg:last-child { transform: rotate(180deg) }
+.draft-evidence small { display: block; margin-top: 4px }
 .draft-evidence b { color: #4d4197 }
 .draft-evidence.verified { background: #eff9f5 }
 .draft-evidence.verified b, .published { color: var(--green) }

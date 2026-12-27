@@ -44,6 +44,7 @@ export type DraftResult = {
   usage?: ModelUsage
   counts: { memory: number; knowledge: number; conversations: number }
   searchMs: number
+  searchSkipped?: 'empty'
   modelMs?: number
 }
 export type Miss = { action: 'miss'; reason: 'missing' | 'unverified' | 'ambiguous' | 'translation'; counts: DraftResult['counts']; searchMs: number }
@@ -178,6 +179,7 @@ type Options = {
   limits?: Operations
   runId?: string
   approvals?: ApprovalStore
+  skipEmptySearch?: boolean
   now?: () => number
 }
 
@@ -201,7 +203,7 @@ function candidate(text: string, query: string, issue: string | undefined, now: 
 type Proof = { issue: string; digest: string }
 type Cached = { result: DraftResult; proof?: Proof; savedAt: number }
 
-export function createAssistant({ connect, model, meko, limits, runId, approvals, now = Date.now }: Options) {
+export function createAssistant({ connect, model, meko, limits, runId, approvals, skipEmptySearch = false, now = Date.now }: Options) {
   const registry = approvals ?? memoryApprovalStore()
   const used = { searches: 0, writes: 0, generations: 0 }
   const saved = new Map<string, string>()
@@ -293,7 +295,8 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       const cached = drafts.get(key)
       if (cached && (input.action === 'draft' || input.action === 'restore')) {
         const { result, proof, savedAt } = cached
-        const current = !proof || (await currentDigest(proof.issue) === proof.digest && !revoked.has(proof.digest))
+        const current = result.searchSkipped ? await approvals?.isEmpty?.() === true
+          : !proof || (await currentDigest(proof.issue) === proof.digest && !await withdrawn(proof.issue, proof.digest))
         // A previous miss must not hide a newly indexed fix indefinitely.
         if (!stopped && current && (result.verifiedUntil ?? Infinity) > now() &&
             (input.action === 'restore' || result.source === 'verified' || now() - savedAt < 30_000)) {
@@ -340,31 +343,44 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
           action: 'miss', reason: 'ambiguous', counts: { memory: 0, knowledge: 0, conversations: 0 }, searchMs: 0,
         } }
       }
-      stage = 'Context connection'
-      store ??= await connect()
-      if (stopped) throw new Error()
       const [article] = issues
       const language = detectLanguage(query)
-      stage = 'Context search'
-      used.searches++
-      const start = performance.now()
-      const found = await store.search(ticket.agent, query)
+      // No record can pass verification in an explicitly empty approval
+      // registry. Independent lookups and benchmarks always search.
+      const empty = skipEmptySearch && input.action === 'draft' && !approved && await approvals?.isEmpty?.() === true
       if (stopped) return fail('Search stopped.')
-      const searchMs = performance.now() - start
+      let found: Awaited<ReturnType<ContextStore['search']>> = { memory: [], knowledge: [], conversations: [] }
+      let searchMs = 0
+      if (!empty) {
+        stage = 'Context connection'
+        store ??= await connect()
+        if (stopped) throw new Error()
+        stage = 'Context search'
+        used.searches++
+        const start = performance.now()
+        found = await store.search(ticket.agent, query)
+        if (stopped) return fail('Search stopped.')
+        searchMs = performance.now() - start
+      }
       const counts = { memory: found.memory.length, knowledge: found.knowledge.length, conversations: found.conversations.length }
       const miss = (reason: Miss['reason']): AssistResponse => ({ connection: status(), result: { action: 'miss', reason, counts, searchMs } })
       stage = 'Review verification'
       let verified: Approved | undefined
       let proof: Proof | undefined
+      // Several retrieved versions can refer to one issue. Read its current
+      // approval once per search and recheck the winner before using it.
+      const currentByIssue = new Map<string, string | undefined>()
       for (const text of new Set(found.memory)) {
         const item = candidate(text, query, article?.id, now(), runId)
         if (!item) continue
+        if (!currentByIssue.has(item.articleId)) currentByIssue.set(item.articleId, await currentDigest(item.articleId))
+        const active = currentByIssue.get(item.articleId)
+        if (active === undefined && (approvals || text !== record)) continue
         const digest = await fingerprint(text)
-        const active = await currentDigest(item.articleId)
-        if (await withdrawn(item.articleId, digest)) continue
         // Explicit reviews can also verify a warm, standalone workspace.
         // Desks with a shared registry always require the current digest.
-        if (active !== digest && (approvals || active || text !== record)) continue
+        if (active !== undefined && active !== digest) continue
+        if (await withdrawn(item.articleId, digest)) continue
         if (verified || (article && item.lesson)) return miss('ambiguous')
         verified = item
         if (active === digest) proof = { issue: item.articleId, digest }
@@ -372,7 +388,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       if (stopped) return fail('Search stopped.')
       if (approved && approved.expiresAt <= now()) return fail('This version expired during search.')
       if (approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) return miss('unverified')
-      if (proof && await currentDigest(proof.issue) !== proof.digest) return miss('unverified')
+      if (proof && (await currentDigest(proof.issue) !== proof.digest || await withdrawn(proof.issue, proof.digest))) return miss('unverified')
       if (verified && (stopped || verified.expiresAt <= now() || (proof && revoked.has(proof.digest)))) return miss('unverified')
       if (verified && approved && receipt(verified, runId) !== record) return miss('ambiguous')
       if (verified && verified.language !== language && !verified.translations?.[language]) return miss('translation')
@@ -381,6 +397,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       const result: DraftResult = {
         action: 'draft', source: verified ? 'verified' : approved ? 'workspace' : 'guide',
         sourceId: evidence?.sourceId, language, generated: false, searchMs, counts,
+        ...(empty && { searchSkipped: 'empty' as const }),
         ...(verified && { sourceAgent: verified.agent, sourceLanguage: verified.language, versionId: verified.id,
           independent: !approved, verifiedUntil: verified.expiresAt }),
         fix: evidence ? (evidence.language === language ? evidence.fix : evidence.translations![language]!) : guideFix(article, language),
@@ -400,6 +417,10 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
         result.fix = draft
         result.generated = true
         result.usage = reply.usage
+      }
+      if (empty && model) {
+        stage = 'Approval check'
+        if (await approvals?.isEmpty?.() !== true || stopped) return fail('Published fixes changed. Check the ticket again.')
       }
       if (approved && approved.expiresAt <= now()) return fail('This version expired during generation.')
       if (result.generated && approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) return miss('unverified')

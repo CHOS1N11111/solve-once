@@ -112,7 +112,9 @@ To try a model with local memory, build the app and preview the session with `np
 
 The local Node desk keeps its index in memory until shutdown. A Meko-enabled desk stores approval fingerprints under the ignored `.approvals/` directory, scoped by hashed datapack and issue IDs. After a restart it needs the same approval directory and datapack for independent retrieval. The server checks local storage before writing to Meko. A successful remote write can still outlive a failed local registration. Desktop review actions withdraw only the matching digest and consume no search, write or generation allowance. Use one desk process per approval directory.
 
-Normal draft checks refresh a cached miss after 30 seconds. **Restore checked draft** can recover a current cached draft when the search limit has been reached. Verified drafts are checked against the approval store again before inbox approval. A fresh lookup always performs its own search for an eligible ticket.
+Interactive draft checks skip the search only when the approval registry is known to be empty and the ticket has no reviewed source. A new publication invalidates that shortcut, even during generation. Independent lookups and comparison runs still search for every eligible request.
+
+The desk checks one approval per issue across retrieved versions and rechecks the winner before reuse. It refreshes cached misses after 30 seconds. **Restore checked draft** can recover a current draft after the search limit is reached. The inbox rechecks verified and skipped results before approval.
 
 Use fictional ticket text and solutions. The adapter checks that a returned memory matches the reviewed text before registering the approval. A later search must retrieve the same record independently. Indexing delays can still cause a miss.
 

@@ -227,9 +227,10 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
       return
     }
     try {
-      if (checked?.source === 'verified') {
+      if (checked?.source === 'verified' || checked?.searchSkipped) {
         const { result } = await run({ ...draftAction(ticket, memory), action: 'restore' })
-        if (result?.action !== 'draft' || result.source !== 'verified' || result.fix !== checked.fix ||
+        if (result?.action !== 'draft' || result.source !== checked.source || result.fix !== checked.fix ||
+            result.searchSkipped !== checked.searchSkipped ||
             result.sourceId !== checked.sourceId || result.versionId !== checked.versionId ||
             result.verifiedUntil !== checked.verifiedUntil) {
           setChecked(undefined)

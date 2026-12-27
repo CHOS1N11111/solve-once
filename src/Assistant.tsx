@@ -14,7 +14,7 @@ const server = location.origin === 'http://127.0.0.1:4175' && new URLSearchParam
 function browserIndex() {
   try { return localDesk(window.localStorage) } catch { return localDesk() }
 }
-const localSession = (index: ReturnType<typeof localDesk>) => createAssistant({ ...index, meko: false })
+const localSession = (index: ReturnType<typeof localDesk>) => createAssistant({ ...index, meko: false, skipEmptySearch: true })
 
 type Session = {
   connection?: Connection
@@ -295,11 +295,11 @@ export function DraftCheck({ ticket, memory, evidence, onResult, lookupOnly }: {
         {generate ? <Sparkles size={15}/> : <Search size={15}/>}
         {busy ? 'Checking…' : disabled ? 'Check unavailable' : restore ? 'Restore checked draft' : lookupOnly ? 'Check published fixes' : generate ? 'Check context & draft' : 'Check context'}
       </button>
-      <small>{disabled ? 'See connections' : restore ? 'No new requests' : c.meko ? 'Meko search' : 'Local search'}</small>
+      {disabled && <small>See connections</small>}
     </div>
     {failure && <p role="alert" className="caution">{failure}</p>}
     {confirm && <Dialog title="Check ticket context?" close={() => setConfirm(false)}>
-      <p>{c.meko ? 'One Meko search will use this ticket subject and message.' : 'Search stays in the local index.'}
+      <p>{c.meko ? 'Up to one Meko search will use this subject and message.' : 'Search stays in the local index.'}
         {generate && ' If no verified fix is found, the model receives the ticket and the approved steps below for one draft.'}</p>
       <p className="review-preview"><b>{ticket.subject}</b>{'\n'}{ticket.message}</p>
       {generate && <p className="review-preview">{evidence}</p>}
@@ -313,18 +313,22 @@ export function DraftCheck({ ticket, memory, evidence, onResult, lookupOnly }: {
 export function DraftEvidence({ result, model, meko, edited }: { result: Omit<DraftResult, 'fix'>; model: boolean; meko: boolean; edited: boolean }) {
   const verified = result.source === 'verified'
   const source = meko ? 'Meko' : 'Local index'
-  const { usage, modelMs } = result
+  const { usage, modelMs, counts } = result
+  const label = result.searchSkipped ? 'No published fixes · Search skipped'
+    : source + (verified ? ' · Verified #' + result.sourceId : ' · No verified match')
   const generation = result.generated
     ? ['Model draft', modelMs !== undefined && duration(modelMs), usage
         ? `${usage.totalTokens} tokens (${usage.inputTokens} in / ${usage.outputTokens} out)`
         : 'Token usage unavailable'].filter(Boolean).join(' · ')
     : result.independent ? 'Retrieved from ' + result.sourceAgent + ' · No answer supplied'
       : verified && model ? 'Skipped model call' : result.source === 'guide' ? 'Guide response' : 'Reviewed workspace fix'
-  return <div className={'draft-evidence' + (verified ? ' verified' : '')}>
-    <b className="row">{verified ? <CircleCheck size={15}/> : <Search size={15}/>}{source} · {verified ? 'Verified #' + result.sourceId : 'No verified match'}</b>
-    <small>{result.counts.memory} memory · {result.counts.knowledge} knowledge · {result.counts.conversations} conversation hits · {duration(result.searchMs)}</small>
-    <small>{generation}{edited && ' · Edited'}</small>
+  return <details className={'draft-evidence' + (verified ? ' verified' : '')}>
+    <summary className="row">
+      {verified ? <CircleCheck size={15}/> : <Search size={15}/>}
+      <b>{label}{edited && ' · Edited'}</b><ChevronDown size={15}/>
+    </summary>
+    {!result.searchSkipped && <small>{counts.memory} memory · {counts.knowledge} knowledge · {counts.conversations} conversations · {duration(result.searchMs)}</small>}
+    <small>{generation}{result.unchanged && ' · Unchanged'}</small>
     {usage?.reasoningTokens !== undefined && <small>Output includes {usage.reasoningTokens} reasoning tokens.</small>}
-    {result.unchanged && <small>The model returned the {result.source === 'workspace' ? 'reviewed fix' : 'guide'} unchanged.</small>}
-  </div>
+  </details>
 }

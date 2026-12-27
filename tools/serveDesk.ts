@@ -84,7 +84,7 @@ export async function serveDesk(args: string[], env: Record<string, string | und
   if (plan.missing.length || plan.issues.length) throw new Error('Desk configuration is incomplete or invalid. Run the preview checklist without --confirm-live.');
   const session = createAssistant({
     connect: () => plan.meko ? connectMeko(env.MEKO_API_KEY!.trim(), env.MEKO_DATAPACK_ID!.trim()) : Promise.resolve(localStore()),
-    model, meko: plan.meko, limits: plan.limits,
+    model, meko: plan.meko, limits: plan.limits, skipEmptySearch: true,
     approvals: plan.meko
       ? fileApprovalStore(fileURLToPath(new URL('../.approvals/', import.meta.url)), env.MEKO_DATAPACK_ID!.trim())
       : memoryApprovalStore(),

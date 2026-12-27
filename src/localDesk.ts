@@ -105,6 +105,12 @@ export function localDesk(storage?: StoragePort): {
     write(revocationsKey, entries)
   }
   const approvals: ApprovalStore = {
+    async isEmpty() {
+      const current = registry()
+      const revoked = revocations()
+      records()
+      return [...current].every(([issue, digest]) => revoked.get(issue)?.has(digest))
+    },
     async read(issue) {
       if (!issueName(issue)) throw unavailable()
       const digest = registry().get(issue)

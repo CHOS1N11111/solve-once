@@ -28,6 +28,7 @@ async function serial<T>(path: string, operation: () => Promise<T>): Promise<T> 
 
 type FileApprovalStore = ApprovalStore & {
   preflight(): Promise<void>;
+  isEmpty(): Promise<boolean>;
   withdraw(issue: string, digest: string): Promise<void>;
   isRevoked(issue: string, digest: string): Promise<boolean>;
 };
@@ -114,6 +115,25 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
     await replace(target + '.revoked', [...digests].join('\n'));
   }
   return {
+    async isEmpty() {
+      try {
+        if (!await directoryReady(false)) return true;
+        for (const name of await readdir(scope)) {
+          const approval = validDigest.test(name);
+          if (!approval && !/^[a-f0-9]{64}\.revoked$/.test(name)) return false;
+          const target = join(scope, approval ? name : name.slice(0, -8));
+          const empty = await serial(target, async () => {
+            const digest = await readDigest(target);
+            const revoked = await revokedDigests(target);
+            // A listed digest that vanished during inspection remains uncertain.
+            // Historical revocations alone do not authorize an answer.
+            return !approval && digest === undefined && revoked.size > 0;
+          });
+          if (!empty) return false;
+        }
+        return true;
+      } catch { throw unavailable(); }
+    },
     async read(issue) {
       try {
         const target = pathFor(issue);

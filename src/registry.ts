@@ -2,6 +2,7 @@
 // Without the published text, the registry cannot supply a reply.
 export type ApprovalStore = {
   preflight?(): Promise<void>
+  isEmpty?(): Promise<boolean>
   withdraw?(issue: string, digest: string): Promise<void>
   isRevoked?(issue: string, digest: string): Promise<boolean>
   read(issue: string): Promise<string | undefined>
@@ -17,6 +18,7 @@ export function memoryApprovalStore(): ApprovalStore {
     revoked.set(issue, values)
   }
   return {
+    async isEmpty() { return current.size === 0 },
     async read(issue) { return current.get(issue) },
     async isRevoked(issue, digest) { return revoked.get(issue)?.has(digest) ?? false },
     async withdraw(issue, digest) {
