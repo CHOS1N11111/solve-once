@@ -334,7 +334,6 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
         return { connection: status(), result: { action: 'publish', saveMs } }
       }
 
-      if (!remaining('searches')) return fail('Session limit reached. No request was sent.')
       const { ticket } = input
       const query = ticket.subject + ' ' + ticket.message
       const issues = findIssues(query)
@@ -352,6 +351,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       let found: Awaited<ReturnType<ContextStore['search']>> = { memory: [], knowledge: [], conversations: [] }
       let searchMs = 0
       if (!empty) {
+        if (!remaining('searches')) return fail('Session limit reached. No request was sent.')
         stage = 'Context connection'
         store ??= await connect()
         if (stopped) throw new Error()

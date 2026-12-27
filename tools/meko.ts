@@ -26,7 +26,7 @@ export function traceMeko(write: (line: string) => void = console.error, ticket?
         [counts.memory, counts.knowledge, counts.conversations].every(n => Number.isSafeInteger(n) && n >= 0)) {
       fields.push(counts.memory + ' memory', counts.knowledge + ' knowledge', counts.conversations + ' conversations');
     }
-    write(fields.join(' · '));
+    return write(fields.join(' · '));
   };
 }
 

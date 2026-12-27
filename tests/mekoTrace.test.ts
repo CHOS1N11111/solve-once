@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { connectMeko, createMekoStore, type MekoTrace, type ToolClient } from '../tools/meko.ts';
+import { connectMeko, createMekoStore, traceMeko, type MekoTrace, type ToolClient } from '../tools/meko.ts';
 
 type Call = Parameters<ToolClient['callTool']>[0];
 const ids = { 'solve-once-iris': '0123456789abcdef0123456789abcdef', 'solve-once-theo': 'abcdef0123456789abcdef0123456789' };
@@ -142,6 +142,15 @@ test('a failed shared conversation emits one failure for its single request', as
   assert.equal(events[0].outcome, 'failed');
   assert.equal(client.closes, 1);
   safeEvents(events);
+});
+
+test('rejected terminal writes are isolated from the active request', async () => {
+  const client = new Fixture();
+  const store = await createMekoStore(client, secret, { onTrace: traceMeko(async () => { throw new Error(secret); }) });
+  await store.search('Iris', secret);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(client.calls.length, 2);
+  await store.close();
 });
 
 for (const behavior of ['throw', 'reject', 'pending'] as const) {

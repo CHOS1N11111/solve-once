@@ -53,7 +53,7 @@ function harness() {
 test('an opted-in guide draft skips connection and search only for an explicitly empty registry', async () => {
   const h = harness()
   assert.equal(await h.approvals.isEmpty!(), true)
-  const session = h.create({ skipEmptySearch: true, limits: { searches: 1, writes: 0, generations: 1 } })
+  const session = h.create({ skipEmptySearch: true, limits: { searches: 0, writes: 0, generations: 1 } })
   const result = draft(await session.run(draftAction(first)))
   assert.equal(result.searchSkipped, 'empty')
   assert.equal(result.searchMs, 0)
@@ -67,6 +67,9 @@ test('an opted-in guide draft skips connection and search only for an explicitly
   assert.match(blocked.error ?? '', /model limit/i)
   assert.equal(blocked.result, undefined)
   assert.equal(h.calls.generations, 1)
+  const lookup = await session.run({ action: 'recall', ticket: draftAction(first).ticket })
+  assert.match(lookup.error ?? '', /limit reached/i)
+  assert.equal(h.calls.connects, 0)
   await session.close()
 })
 
