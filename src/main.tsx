@@ -228,7 +228,7 @@ function App() {
   </>
 }
 
-const dedicated = new URLSearchParams(location.search).get('handoff') === '1'
+const dedicated = location.origin === 'http://127.0.0.1:4174' && new URLSearchParams(location.search).get('handoff') === '1'
 createRoot(document.getElementById('root')!).render(dedicated ? <>
   <header className="appbar"><a href="./" className="brand"><img src="./mark.svg" width="36" alt=""/>SolveOnce</a>
     <span className="demo">Single session</span></header>

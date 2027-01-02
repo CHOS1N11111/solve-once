@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { bundleReplay } from '../tools/bundleReplay.ts'
+import { analyzeRun } from '../tools/analyze.ts'
 import { parseRunReport, type RunReport } from '../src/runReport.ts'
 
 const execute = promisify(execFile)
@@ -43,6 +44,21 @@ function embedded(html: string) {
   assert.equal(matches.length, 1)
   return { tag: matches[0][0], text: matches[0][1] }
 }
+
+test('the public replay reproduces the documented comparison without service access', async context => {
+  const { root, index } = await fixture(context)
+  const sample = fileURLToPath(new URL('../docs/support-replay.json', import.meta.url))
+  await bundleReplay(sample, root)
+  const run = parseRunReport(embedded(await readFile(index, 'utf8')).text)
+  assert.equal(run.recordedAt, undefined)
+  assert.ok(run.model && run.meko)
+  const { all, first, repeat, actualModelCalls } = analyzeRun(run)
+  assert.deepEqual([first.count, repeat.count, repeat.hits, repeat.crossAgent, repeat.faster], [12, 24, 24, 12, 21])
+  assert.deepEqual([all.controlPass, all.sharedPass, actualModelCalls], [36, 36, 36])
+  assert.deepEqual([all.controlTokens, all.sharedTokens, repeat.sharedTokens], [9462, 3079, 0])
+  assert.deepEqual(all.operations, { searches: 36, writes: 12, generations: 12, total: 60 })
+  assert.equal(run.rows.find(row => row.ticketId === '1037')?.sourceId, '1013')
+})
 
 test('embeds only a validated serialized report before the closing head', async context => {
   const { root, index, input } = await fixture(context)
