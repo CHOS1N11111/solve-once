@@ -12,16 +12,13 @@
 .account-menu [role="menuitem"]:hover, .account-menu [role="menuitem"]:focus-visible { background: var(--tint); color: var(--purple) }
 .account-menu [role="menuitem"] svg:last-child:not(:first-child) { margin-left: auto }
 .account-menu-rule { border-top: 1px solid var(--line); margin: 5px 4px }
-.account-footnote { font-size: 10px; color: var(--muted); padding: 10px 11px 6px }
 .profile-page { height: calc(100dvh - var(--header)); overflow-y: auto; background: #fafbfe; padding: 35px 30px 55px; scrollbar-width: thin }
 .profile-content { max-width: 1080px; margin: 0 auto }
 .profile-page-heading { margin-bottom: 24px; gap: 15px }
-.profile-eyebrow { display: block; color: #85899a; font-size: 10px; letter-spacing: .14em; font-weight: 650; margin-bottom: 9px }
 .profile-page-heading h1 { font-size: 28px }
 .profile-page-heading .demo { background: white; flex-shrink: 0 }
 .profile-card { border: 1px solid #e1e2ed; border-radius: 16px; overflow: hidden; background: white; box-shadow: 0 3px 10px #29214504 }
 .profile-cover { height: 146px; background: radial-gradient(ellipse at 90% 0%, #d5cafa, transparent 60%), linear-gradient(110deg,#f1edff,#ede9fc 55%,#ddd9f7); position: relative; overflow: hidden; display: flex; align-items: flex-start; justify-content: flex-end; padding: 24px 30px }
-.profile-cover-label { display: inline-flex; align-items: center; gap: 8px; color: #776995; font-size: 12px; z-index: 1 }
 .profile-cover-orbit { position: absolute; right: 60px; top: -155px; width: 370px; height: 370px; border: 1px solid #ffffff90; border-radius: 50%; box-shadow: 0 0 0 35px #ffffff35, 0 0 0 70px #ffffff35, 0 0 0 105px #ffffff25 }
 .profile-card-body { padding: 0 30px 27px }
 .profile-person { margin-top: -36px; position: relative; align-items: flex-end }
@@ -30,21 +27,16 @@
 .profile-name { flex-wrap: wrap; margin-top: 19px; gap: 12px }
 .profile-name h2 { font-size: 25px; overflow-wrap: anywhere }
 .profile-name .status { font-size: 10px; background: #f3f1fb; color: #786998 }
-.profile-role { margin-top: 6px; font-size: 13px; color: #63667e }
 .profile-bio { margin-top: 15px; max-width: 680px; font-size: 14px; white-space: pre-wrap }
-.profile-local { color: #8a8d9c; font-size: 11px; gap: 7px; margin-top: 20px; flex-wrap: wrap }
-.profile-local > span { padding-inline: 4px }
 .profile-stats { margin-block: 20px 27px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px }
 .profile-stats > div { display: grid; grid-template-columns: 1fr auto; align-items: center; background: white; border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px }
 .profile-stat-icon { color: #7765c5; display: inline-flex; width: fit-content; padding: 9px; border-radius: 10px; background: #f3f0ff }
 .profile-stats strong { grid-row: 1; grid-column: 2; font-size: 30px; font-weight: 640; color: #39334f; font-variant-numeric: tabular-nums }
 .profile-stats div > span:not(.profile-stat-icon) { grid-column: 1 / -1; margin-top: 14px; font-weight: 590; font-size: 13px }
-.profile-stats small { margin-top: 6px; grid-column: 1 / -1; font-size: 11px }
 .profile-bottom { display: grid; grid-template-columns: minmax(0,1fr) 300px; gap: 22px; align-items: start }
 .profile-activity { border: 1px solid var(--line); border-radius: 12px; background: white; overflow: hidden }
 .profile-activity > .row { padding: 23px; border-bottom: 1px solid var(--line); color: #9692ac }
 .profile-activity h2 { font-size: 16px }
-.profile-activity > .row p { font-size: 11px; color: var(--muted); margin-top: 5px }
 .profile-activity ul { list-style: none; padding: 0; margin: 0 }
 .profile-activity li + li { border-top: 1px solid #eef0f5 }
 .profile-activity li button { display: flex; align-items: center; width: 100%; padding: 18px 22px; gap: 15px; text-align: left }
@@ -88,9 +80,7 @@
   .profile-stats .profile-stat-icon { padding: 6px }
   .profile-stats .profile-stat-icon svg { width: 17px }
   .profile-stats div > span:not(.profile-stat-icon) { font-size: 11px; line-height: 1.5 }
-  .profile-stats small { font-size: 10px; line-height: 1.5 }
   .profile-cover { height: 120px; padding: 18px }
-  .profile-cover-label { font-size: 10px }
   .profile-card-body { padding-inline: 20px }
   .profile-name h2 { font-size: 23px }
 }
@@ -102,5 +92,4 @@
   .profile-page-heading .demo { font-size: 10px; padding: 6px 7px }
   .profile-page-heading { align-items: end }
   .profile-page-heading h1 { font-size: 25px }
-  .profile-eyebrow { font-size: 8px }
 }

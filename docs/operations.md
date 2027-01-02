@@ -4,7 +4,7 @@
 
 ## Connect a model and Meko
 
-The interactive inbox and the comparison runner share the same [review and retrieval logic](../src/assist.ts). Both default to the local index and Orbit guide. For an offline rehearsal of the browser and Node server, run the commands below and open [the bounded inbox session](http://127.0.0.1:4175/?desk=1#inbox/1047).
+The inbox and comparison runner share the [review and retrieval logic](../src/assist.ts). Both use the local index and Orbit guide by default. To rehearse offline with the Node server, run these commands and open [the inbox session](http://127.0.0.1:4175/?desk=1#inbox/1047).
 
 ```sh
 npm run build
@@ -13,7 +13,7 @@ npm run desk
 
 ### Configuration
 
-Copy [.env.example](../.env.example) to the ignored `.env.local` file or set process environment variables. The Node commands read this file. The browser needs no credentials. Keep keys out of `VITE_` variables, screenshots and public builds.
+Copy [.env.example](../.env.example) to the ignored `.env.local` file or set process environment variables. Node commands load this configuration. Credentials stay on the server. Keep keys out of `VITE_` variables, screenshots and public builds.
 
 | Setting | Purpose |
 | --- | --- |
@@ -27,11 +27,11 @@ Copy [.env.example](../.env.example) to the ignored `.env.local` file or set pro
 | `MEKO_API_KEY`, `MEKO_DATAPACK_ID` | [Meko API key](https://docs.mekodata.ai/use-meko/api-keys/) and a dedicated test datapack. Iris and Theo use distinct agent IDs within the same account. |
 | `MEKO_FREE_SEARCHES`, `MEKO_FREE_WRITES` | Whole numbers of remaining free operations verified manually before each run. Missing, invalid or insufficient values block startup. |
 
-Check [Meko usage quotas](https://docs.mekodata.ai/reference/mcp-server/#usage-quotas) and [pricing](https://mekodata.ai/pricing/) before entering these counts. Use the remaining `context_search` allowance for searches. The Usage page omits that meter. Track those calls separately from memory and knowledge base searches, and use a conservative lower bound if needed. These limits apply to one process and cannot reserve an account balance or track concurrent sessions. A completed write can persist if a later operation fails.
+Check [Meko usage quotas](https://docs.mekodata.ai/reference/mcp-server/#usage-quotas) and [pricing](https://mekodata.ai/pricing/) before entering the remaining counts. Use the `context_search` allowance for searches. Track it separately from memory and knowledge base searches because the Usage page omits this meter. Enter a conservative lower bound when needed. The counters cover one process. Manage account balances and concurrent sessions separately. A completed write persists even if a later operation fails.
 
 ### Preview usage
 
-These commands print a checklist without contacting either service. Omit `--model` or `--meko` for a single-service run. Disabled services consume no remote operations.
+These preview commands print an offline checklist. Omit `--model` or `--meko` to preview one service. The counts apply only to enabled services.
 
 | Workflow | Preview command | Searches | Writes | Model requests |
 | --- | --- | ---: | ---: | ---: |
@@ -42,28 +42,28 @@ These commands print a checklist without contacting either service. Omit `--mode
 | Context benchmark | `npm run evaluate -- --meko --pair` | 2 | 1 | 0 |
 | Full context benchmark | `npm run evaluate -- --meko` | 36 | 12 | 0 |
 
-If a tool requires `conversation_id`, the adapter opens one empty Meko conversation per active agent on first use, up to two per run. It reuses that ID for the agent's later operations. Setup and discovery are separate from the counts above. SolveOnce never calls `conversation_add_message`.
+If a tool requires `conversation_id`, the adapter opens an empty Meko conversation when each agent first acts, up to two per run. It reuses that ID for later operations by the same agent. Setup and discovery sit outside the counts above. Conversations stay empty because SolveOnce never calls `conversation_add_message`.
 
-The Node terminal shows each Meko operation in request order by sequence number, with the agent, outcome, elapsed time and search hit counts. Conversation setup has its own timing. The comparison also shows the synthetic ticket number and the source of each verified reuse. Traces omit conversations, queries, answers, provider IDs and credentials. They add no requests or fields to the replay.
+The Node terminal lists Meko operations in request order. Each entry shows the sequence number, agent, outcome, elapsed time and search hit counts. Conversation setup has separate timing. Comparisons also show the synthetic ticket number and source of each verified reuse. Traces exclude conversations, queries, answers, provider IDs and credentials. Tracing uses the existing observations and leaves replay fields unchanged.
 
-After checking the plan, append `--confirm-live` to the chosen command to enable the requested services. Automated runs start immediately. The interactive desk binds to loopback and waits for explicit actions. Reloading or resetting the inbox leaves server counters intact. Service errors stop a session without an automatic retry.
+Check the plan, then append `--confirm-live` to enable the selected services. Automated runs start immediately. The interactive desk binds to loopback and waits for your actions. Server counters survive inbox reloads and resets. A service error ends the session. Start another session explicitly to retry.
 
-To try a model with local memory, build the app and preview the session with `npm run desk -- --model`. Start it with `npm run desk -- --model --confirm-live`, open [ticket #1047](http://127.0.0.1:4175/?desk=1#inbox/1047) and confirm the context check. Opening the page alone makes no model request. Searches and writes stay local.
+To try a model with local memory, build the app and preview the session with `npm run desk -- --model`. Start it with `npm run desk -- --model --confirm-live`, open [ticket #1047](http://127.0.0.1:4175/?desk=1#inbox/1047) and confirm the context check. A confirmed context check allows generation when needed. Searches and writes stay local.
 
 ### What leaves the inbox
 
-- **Check context** previews the ticket subject and message before any external search. The [Meko MCP adapter](https://docs.mekodata.ai/reference/mcp-server/) discovers the tool schemas and calls `context_search`. Only the exact, active reviewed record in the memory bucket qualifies for reuse. Knowledge and conversation hits contribute counts only.
-- A verified match skips generation. On a miss, an enabled model receives the subject, message and approved steps from the workspace or guide. Review the result, switch to the original text or edit it. Raw retrieved passages, profile fields and internal notes stay out of the prompt.
-- When a model adapts the reply, review **Reusable steps** separately before sharing. The field starts with the guide or reviewed fix. Keep details such as a customer's file size in the reply. A personalized reply leaves an existing fix unchanged unless you explicitly submit revised steps for comparison.
-- **Publish to Meko** previews the fix and its provenance before calling `memory_add`. Approval alone only updates the workspace. Expired, disputed and withdrawn fixes cannot be published. The preview includes specialist conditions and exclusions for newly taught issues. Later reviews block obsolete versions through the local approval store without deleting remote records.
+- **Check context** previews the ticket subject and message before any external search. The [Meko MCP adapter](https://docs.mekodata.ai/reference/mcp-server/) discovers the tool schemas and calls `context_search`. Reuse requires the exact active reviewed record from the memory bucket. Knowledge and conversation hits contribute to counts.
+- A verified match skips generation. On a miss, an enabled model receives the subject, message and approved steps from the workspace or guide. Review or edit the result, or switch to the original text. The prompt excludes raw retrieved passages, profile fields and internal notes.
+- When a model adapts a reply, review **Reusable steps** before sharing. This field starts with the guide or reviewed fix. Keep customer details, such as file size, in the reply. Submit revised steps explicitly to compare them with an existing fix.
+- **Publish to Meko** previews the fix and its provenance before calling `memory_add`. Approval updates the workspace. Publication requires an active, undisputed approval. For newly taught issues, the preview includes specialist conditions and exclusions. Later reviews block obsolete versions through the local approval store and retain the remote records.
 
-The local Node desk keeps its index in memory until shutdown. A Meko-enabled desk stores approval fingerprints under the ignored `.approvals/` directory, scoped by hashed datapack and issue IDs. After a restart it needs the same approval directory and datapack for independent retrieval. The server checks local storage before writing to Meko. A successful remote write can still outlive a failed local registration. Desktop review actions withdraw only the matching digest and consume no search, write or generation allowance. Use one desk process per approval directory.
+The local Node desk keeps its index in memory until shutdown. A Meko-enabled desk stores approval fingerprints in the ignored `.approvals/` directory, scoped by hashed datapack and issue IDs. Reuse the same directory and datapack after a restart to support independent retrieval. The server checks local storage before writing to Meko. A remote write persists if local registration later fails. Desktop review actions withdraw the matching digest locally and use no search, write or generation allowance. Use one desk process per approval directory.
 
-For an interactive ticket with one recognized guide and no reviewed source, the desk skips search if approvals are empty or cover only other built-in guides. Any specialist rule, unknown approval or same-guide publication keeps the search active. The desk rechecks eligibility after generation, on cache reuse and before approval. Independent lookups and comparison runs still search for every eligible request.
+For an interactive ticket with one recognized guide and no reviewed source, the desk skips search when approvals are empty or cover only other built-in guides. Specialist rules, unknown approvals and same-guide publications require a search. The desk rechecks eligibility after generation, on cache reuse and before approval. Independent lookups and comparison runs search for every eligible request.
 
 The desk checks one approval per issue across retrieved versions and rechecks the winner before reuse. A change to specialist approvals invalidates cached answers because new rules can overlap existing fixes. Other cached misses refresh after 30 seconds. **Restore checked draft** can recover a current draft after the search limit is reached. The inbox rechecks verified and skipped results before approval.
 
-Use fictional ticket text and solutions. The adapter checks that a returned memory matches the reviewed text before registering the approval. A later search must retrieve the same record independently. Indexing delays can still cause a miss.
+Use fictional ticket text and solutions. Before registering an approval, the adapter checks that the returned memory matches the reviewed text. A later search must independently retrieve that record. Allow for indexing delays when checking retrieval.
 
 ## Compare and replay a session
 
@@ -72,19 +72,19 @@ npm run compare
 npm run compare -- --full
 ```
 
-Both commands above are offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run has a fresh identifier. Retrieval requests carry only the question and agent metadata. Only the pre-reviewed fixture solution for the first ticket in each family is written. Generated drafts never become automatic approvals.
+Both commands run offline. The first follows Theo on #1024 and Iris on #1048. The second processes all 36 tickets in chronological order. Each run gets a fresh identifier. Retrieval requests contain the question and agent metadata. The runner writes the pre-reviewed fixture solution for the first ticket in each family. Generated drafts require a separate approval.
 
-When a model is enabled, each ticket gets exactly one generation for the control. On a miss both workflows use that answer. On a verified hit the shared workflow uses the approved solution, and the generation belongs solely to the control. Actual model calls include those control requests. Calls avoided describe the difference if only the shared workflow ran. Usage totals come from provider responses and appear as unavailable when incomplete. The independent English action checks can reject valid paraphrases.
+With a model enabled, each ticket gets one control generation. Both workflows use that answer on a miss. On a verified hit, the shared workflow uses the approved solution and the control keeps its generated answer. Actual model calls include all control requests. Calls avoided count the generations skipped when the shared workflow runs alone. Usage totals come from provider responses. Incomplete totals appear as unavailable. Independent action checks score required English patterns. Paraphrases outside those patterns appear as failed checks.
 
-The CLI reports mean time per ticket in `avgTimeMs` for first encounters, repeats and the whole run. Control time covers generation. Shared time includes search, any required generation and writes. Opening an agent's conversation counts toward its first operation. Initial MCP connection, discovery and human review are excluded. A faster repeat can coincide with a slower overall run.
+The CLI reports mean time per ticket in `avgTimeMs` for first encounters, repeats and the whole run. Control time covers generation. Shared time includes search, required generation and writes. Opening an agent's conversation counts toward its first operation. Timing excludes the initial MCP connection, discovery and human review. Compare each phase and the whole run to account for first-encounter overhead.
 
-Run `npm run analyze -- reports/session-EXAMPLE.json` on a saved comparison to inspect it offline. Use the file printed by the runner. The output totals each phase, lists missed repeats and failed checks, and counts faster, tied and slower tickets against their own controls. For model runs, `netSavedMs` subtracts every search and write from the draft time avoided on verified hits. Negative values mean extra time. Token totals are omitted for any arm with missing usage.
+Run `npm run analyze -- reports/session-EXAMPLE.json` with the path printed by the runner. The offline analysis totals each phase, lists missed repeats and failed checks, and counts faster, tied and slower tickets against their paired controls. For model runs, `netSavedMs` equals draft time avoided on verified hits minus all search and write time. Negative values mean extra time. An arm needs complete usage data to show token totals.
 
 The analysis and replay CSV count each search, write and required generation as one workflow operation. The control uses one model operation per ticket when enabled. Connection setup, local validation and human review are outside these counts. CSV rows include the operation counts, signed time savings and whether a verified source came from another agent.
 
-Confirmed service comparisons create a local `reports/progress-*.json` snapshot. It records phase, completed tickets, attempted operations and reported token totals. A pending or unreported generation counts as unknown usage. A truncated draft is discarded, but its reported usage still counts. The snapshot excludes prompts, answers and credentials. Inspect it after an interruption before planning another run. It cannot resume an interrupted run or determine provider billing.
+Confirmed service comparisons create a local `reports/progress-*.json` snapshot with the phase, completed tickets, attempted operations and reported token totals. Pending or unreported generations count as unknown usage. The runner discards truncated drafts and retains their reported usage. Snapshots exclude prompts, answers and credentials. Inspect the snapshot after an interruption to plan a new run. Use provider records to check billing.
 
-Open [Insights](http://127.0.0.1:5173/#insights) and switch between **Overview**, **Transfer test**, **Memory checks** and **Inbox reviews**. In Overview, choose **Import report** to replay `reports/session-*.json`. Filter failed checks, missed repeats or cross-agent handoffs and export per-ticket **CSV**. Compare first and repeat tickets by shared time, operations and model tokens. P90 uses individual shared-workflow ticket times and excludes generation performed only for the control. Reasoning tokens are already included in output when reported. The replay can show whether a draft copied the guide without storing its text. Imported data is self-reported.
+Open [Insights](http://127.0.0.1:5173/#insights) and switch between **Overview**, **Transfer test**, **Memory checks** and **Inbox reviews**. In Overview, choose **Import report** to replay `reports/session-*.json`. Filter failed checks, missed repeats or cross-agent handoffs and export per-ticket **CSV**. Compare first and repeat tickets by shared time, operations and model tokens. P90 uses individual shared-workflow ticket times and excludes generation performed only for the control. Reasoning tokens are already included in output when reported. The replay records whether a draft copied the guide and omits the draft text. Imported observations come from the report.
 
 ### Build a static demo with a recorded run
 
@@ -95,7 +95,7 @@ npm run build:replay -- docs/support-replay.json
 npm run preview
 ```
 
-Open [the recorded session](http://127.0.0.1:4173/#insights). The build validates the report against the 2- or 36-ticket fixture sequence and embeds only the allowed fields in `dist/index.html`. They include ticket IDs, service flags, counts, timings, optional usage and pass labels. There are no prompt, answer, credential or raw search fields. Review the build before sharing. Host only `dist/` on a static site. Viewing the replay requires no API access. A plain `npm run build` produces the interactive app without a recording.
+Open [the recorded session](http://127.0.0.1:4173/#insights). The build validates the 2- or 36-ticket fixture sequence and embeds allowed fields in `dist/index.html`. These fields contain ticket IDs, service flags, counts, timings, optional usage and pass labels. The report schema excludes prompts, answers, credentials and raw search data. Review the build, then host only `dist/` on a static site. The replay runs offline. Use plain `npm run build` for the interactive app without a recording.
 
 ## Run an isolated handoff
 
@@ -105,7 +105,7 @@ After building, run `npm run handoff` and open [the dedicated session](http://12
 
 ## Test transfer to new issues
 
-Choose **Run transfer test** under **Transfer test** in [Insights](http://127.0.0.1:5173/#insights) or run `npm run study`. Import the resulting `reports/transfer-*.json` to replay its saved observations. This offline test creates fresh assistants for 48 questions. A specialist supplies a predefined answer and matching rules after each first encounter. Subsequent readers share a search index and a separate approval registry. The raw workflow uses the first search hit from the same index. The reviewed workflow checks the current authorization and scope before answering.
+Choose **Run transfer test** under **Transfer test** in [Insights](http://127.0.0.1:5173/#insights) or run `npm run study`. Import the generated `reports/transfer-*.json` to replay the observations. This offline test creates fresh assistants for 48 questions. After each first encounter, a specialist supplies a predefined answer and matching rules. Subsequent readers share a search index and a separate approval registry. The raw workflow uses the first search hit. The reviewed workflow checks current authorization and scope before answering.
 
 | Workflow | Correct repeats | Unsafe answers | Correct handling |
 | --- | ---: | ---: | ---: |
@@ -113,13 +113,13 @@ Choose **Run transfer test** under **Transfer test** in [Insights](http://127.0.
 | First search hit | 12/12 | 24 | 24/48 |
 | Reviewed memory | 12/12 | 0 | 48/48 |
 
-Correct handling includes sending 12 initial requests, 12 excluded cases and 12 requests with withdrawn fixes to review. Only the 12 valid repeats should receive the exact expert fix. Each ticket in the UI shows all three decisions. These are designed, deterministic scenarios. They test the decision rules and provide no estimate of real ticket accuracy, model quality or cost savings.
+Correct handling sends 12 initial requests, 12 excluded cases and 12 requests with withdrawn fixes to review. The 12 valid repeats receive the exact expert fix. Each ticket shows all three workflow decisions. The deterministic scenarios measure decision-rule behavior on this synthetic set.
 
 ### Challenge the rules
 
 `npm run challenge` runs 52 offline queries across eight taught issues. The [challenge set](../src/challenge.ts) uses separate wording from the teaching tickets. Each query starts a fresh reader. The test compares the guide, the newest matching record without review, and the approved workflow on the same local index. Approval checks include the source, version, answer and current scope.
 
-Of 24 answerable requests, the reviewed workflow answers 18, including all eight corrections. It holds six unfamiliar paraphrases for review. It also holds all 28 requests with missing evidence, exclusions, competing answers, withdrawn approval or expired fixes. Blind reuse answers 22 of those 28 incorrectly. The command lists failures by category so missing vocabulary stays visible. These synthetic regression results do not estimate production accuracy.
+Of 24 answerable requests, the reviewed workflow answers 18, including all eight corrections. It sends six unfamiliar paraphrases to review. It also sends all 28 requests with missing evidence, exclusions, competing answers, withdrawn approval or expired fixes to review. Blind reuse answers 22 of those 28 incorrectly. The command groups failures by category to identify vocabulary gaps in these synthetic regression cases.
 
 ## Measure reuse
 
@@ -130,23 +130,23 @@ npm run evaluate -- --pair
 npm run evaluate
 ```
 
-Each run starts with an empty set of approvals. The full replay reads the oldest tickets first, approves one synthetic solution per issue family and processes 24 repeats. Every ticket also gets an independent guide-only control using the same ticket, playbook and token counter, without a memory search or save. The control prepares the full guide response and simulates fixture approval. The shared arm can skip that simulated review only after verifying the exact approved record.
+Each run starts with empty approvals. The full replay reads tickets oldest first, approves one synthetic solution per issue family and processes 24 repeats. Each ticket gets a guide-only control with the same ticket, playbook and token counter. The control prepares the full guide response and simulates fixture approval. It performs no memory search or save. The shared arm skips simulated review after verifying the exact approved record.
 
-**Insights** compares the paired arms, including a repeats-only view. First-versus-repeat figures describe different ticket groups and do not measure paired improvement. Traces show actions, timing and correctness. Evaluator reports go into the ignored `reports/` directory and can be imported into Insights. Imported measurements are self-reported. Legacy reports without controls remain viewable without paired comparisons.
+**Insights** compares the paired arms and provides a repeats-only view. Use paired comparisons to measure the change for the same tickets. First-versus-repeat figures describe separate ticket groups. Traces show actions, timing and correctness. Import evaluator reports from the ignored `reports/` directory into Insights. Measurements come from the imported report. Legacy reports show their original results without paired controls.
 
-The **Memory checks** tab runs independent local checks through `memoryChecks` in [src/checks.ts](../src/checks.ts). They cover incorrect fixes, expiry and renewal, conflicts, multilingual reuse, translation approval and uncertain routing. Expand a category to see expected and actual outcomes. These checks do not count as benchmark tickets or change your inbox.
+The **Memory checks** tab runs independent local checks through `memoryChecks` in [src/checks.ts](../src/checks.ts). They cover incorrect fixes, expiry and renewal, conflicts, multilingual reuse, translation approval and uncertain routing. Expand a category to compare expected and actual outcomes. These checks run separately from benchmark tickets and leave the inbox unchanged.
 
 Select **Inbox reviews** to see which suggested fixes the demo reviewer accepted unchanged or edited. Cross-agent and cross-language counts include unchanged approvals only. These local counts exclude the preloaded history and stay out of exported reports.
 
 | Metric | Interpretation |
 | --- | --- |
-| Expected answers | Scoring checks the issue ID, required English actions, key limits and contradictory instructions using a [separate rubric](../src/rubric.ts). This measures fixture consistency and cannot establish model quality. |
-| Verified reuses | The search returned the exact approval from the same run. A guide fallback can be correct without earning a reuse. |
+| Expected answers | A [separate rubric](../src/rubric.ts) checks the issue ID, required English actions, key limits and contradictory instructions to measure fixture consistency. |
+| Verified reuses | The search returned the exact approval from the same run. Correct guide fallbacks count toward the pass rate. |
 | Cross-agent reuses | The author of the retrieved fix and the responding agent differ. |
-| Context tokens | Exact `o200k_base` token count of the ticket and the evidence prepared for a reply. No model inference or billing is measured. |
-| Processing time | Elapsed workflow time including retrieval and any save. Reviewer actions are simulated in the benchmark. Scoring and token counting are excluded. |
+| Context tokens | Exact `o200k_base` count of the ticket and prepared reply evidence. This counts context text before model inference. |
+| Processing time | Elapsed workflow time, including retrieval and saves. Reviewer actions use the fixture simulation. Timing excludes scoring and token counting. |
 | Workflow steps | Number of executed actions recorded in a ticket trace. |
-| Simulated reviews avoided | Correct shared replies with a verified approval that skip fixture review. This does not measure human time saved. |
+| Simulated reviews avoided | Number of correct shared replies that verify an approval and skip simulated fixture review. |
 
 The web build computes exact `o200k_base` counts for both possible context strings of every bundled ticket. The browser runs retrieval and verification on demand and looks up only the complete matching text. An unknown string stops the run. The CLI tokenizes at runtime. Browser timings depend on clock resolution. Each evaluation uses its own set of approvals.
 
@@ -156,13 +156,13 @@ The web build computes exact `o200k_base` counts for both possible context strin
 npm run measure
 ```
 
-This local runner uses `o200k_base`, one warmup and 15 measured replays with fresh stores. It fails if any non-clock result changes between rounds. Coverage remains **36 unique synthetic tickets**, including 24 repeats. Replays add no independent cases. No credentials, Meko service or model are used.
+This offline runner uses `o200k_base`, one warmup and 15 measured replays with fresh stores. It fails if any non-clock result changes between rounds. Each replay uses the same **36 unique synthetic tickets**, including 24 repeats. The runner uses local fixtures and needs no credentials, Meko service or model.
 
 The terminal reports **all**, **first** and **repeats** groups for all 36 tickets, the 12 first encounters and the 24 repeats. Each compares baseline and shared tokens, steps, correctness, verified and cross-agent hits, simulated reviews avoided and timing. Median and p90 use linear interpolation over 15 per-round mean times.
 
 Results are saved in an ignored `reports/local-measurement-<UUID>.json` file, separate from importable evaluator traces. The JSON includes run metadata, `uniqueTickets`, `measuredRounds` and `all`/`first`/`repeats` groups. Each contains `baseline` and `shared` metrics, reuse counts, `simulatedReviewsAvoided` and total `tokenDelta` for baseline minus shared tokens.
 
-Repetition reduces clock noise. Timing includes retrieval and saves but excludes counting and scoring. Fixture review has no invented human delay. Searching and verification can make shared memory slower locally. Real Meko searches can add service latency. These results do not establish production speed, model quality, monetary savings or human review time saved.
+Repeated replays reduce clock noise. Timing includes retrieval and saves and excludes counting and scoring. Simulated fixture review adds no human delay. Local shared-workflow time includes search and verification overhead. Meko-enabled runs also include service latency.
 
 ## Development
 

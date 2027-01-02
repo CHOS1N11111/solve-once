@@ -306,7 +306,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
         }}/>}
         {!done && lesson && <FixPreview ticket={ticket} state={state} draft={body} lesson={lesson} examples={examples}
           onQuestion={value => { practiceQuestion.current = value }}/>}
-        {!done && checked?.independent && <small className="private-reuse">This approval records the reply only. The published fix stays unchanged.</small>}
+        {!done && checked?.independent && <small className="private-reuse">Approve this reply without changing the published fix.</small>}
         {!done && changing && <label className="row checkbox"><input type="checkbox" checked={share} onChange={e => { setChoice(e.target.checked); setError('') }}/>
           {memory ? 'Submit a revision for comparison' : tailored ? 'Save reusable steps to shared memory' : 'Save this fix to shared memory'}{connection?.meko && ' (local)'}</label>}
         {!done && separateSteps && <div className="shared-steps">
@@ -316,10 +316,10 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
           </label>
           <small>{memory && steps.trim() === fix
             ? 'Edit the reviewed steps to propose a change, or uncheck the revision option to keep them.'
-            : 'Only these steps go into memory. Keep customer details in the reply above.'}</small>
+            : 'Keep customer details in the reply above. Share just the steps.'}</small>
         </div>}
-        {!done && tailored && !share && <small className="private-reuse">This reply stays on the ticket. Shared memory will stay unchanged.</small>}
-        {!done && share && memory && <p className="review-hint">This changes the approved fix. Both versions will pause until a reviewer chooses one.</p>}
+        {!done && tailored && !share && <small className="private-reuse">Save this reply privately.</small>}
+        {!done && share && memory && <p className="review-hint">Both versions pause until a reviewer compares them and chooses one.</p>}
         {!done && error && <p role="alert" className="caution">{error}</p>}
       </div>
       {!done && <div className="draft-actions row between">
@@ -341,7 +341,7 @@ function Draft({ state, update, openTicket, ticket, decision, lifetimeDays, shar
       <p lang={approved.language}>{approved.fix}</p>
     </details>}
     {showEscalate && <Dialog title="Escalate to a specialist" close={() => setShowEscalate(false)}>
-      <p>The ticket stays open for manual review. A specialist can edit and approve the fix here.</p>
+      <p>The ticket stays open for a specialist to review and approve the reply.</p>
       <label>Review note<textarea rows={4} value={reason} maxLength={500} placeholder="What should the specialist check?" onChange={e => setReason(e.target.value)}/></label>
       <div className="modal-actions"><button className="secondary" onClick={() => setShowEscalate(false)}>Cancel</button>
         <button disabled={!reason.trim()} className="primary" onClick={() => {
@@ -377,7 +377,7 @@ function Context({ state, ticket, openTicket, decision, matches }: TicketProps) 
     ...(state.escalations[ticket.id] ? [[UserRound, 'Escalated for review', 'Specialist requested'] as const] : []),
     ...(decision.fix ? [[ClipboardCheck, done?.escalated ? 'Specialist reply' : 'Prepared reply', replyOrigin] as const] : []),
     [done ? CircleCheck : CircleDashed, done ? 'Approved and resolved' : 'Awaiting approval',
-      done ? saved ? (saved.fix === done.fix ? 'Shared for review' : 'Reusable steps saved separately')
+      done ? saved ? (saved.fix === done.fix ? 'Reviewed fix saved' : 'Reusable steps saved separately')
         : reused ? 'Reused approved fix' : 'Resolved privately' : 'Human review required'],
   ] as const
 
@@ -396,7 +396,7 @@ function Context({ state, ticket, openTicket, decision, matches }: TicketProps) 
         </button>
       </>}
       {hold ? <p>{done ? 'This version is no longer used in new drafts. The approved reply stays on record.' : holds[hold][1]}</p>
-        : saved ? <p>{saved.lesson && <><strong>{saved.lesson.title}</strong><br/></>}{ticket.agent} learned this fix after review. Other agents can now reuse it.</p>
+        : saved ? <p>{saved.lesson && <><strong>{saved.lesson.title}</strong><br/></>}{ticket.agent} saved this reviewed fix to the workspace.</p>
         : !memory && <p>No approved fix was found for this issue.</p>}
       {source && <a className="source-review row between" href={'#memory/' + source.id}>
         <span className="row"><ShieldCheck size={15}/>{hold === 'conflict' ? 'Compare fixes' : hold === 'translation' ? 'Review translations' : 'Review memory'}</span>

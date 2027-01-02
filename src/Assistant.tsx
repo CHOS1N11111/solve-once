@@ -189,10 +189,10 @@ export function ServiceMenu() {
           <strong className="row"><Database size={16}/>{c.meko ? 'Meko' : 'Local index'}</strong>
           <span>Searches</span><b>{c.used.searches}{c.limits && ' / ' + c.limits.searches}</b>
           <span>Write attempts</span><b>{c.used.writes}{c.limits && ' / ' + c.limits.writes}</b>
-          <strong className="row"><Sparkles size={16}/>{c.model ? 'Model enabled' : 'Guide only'}</strong>
+          <strong className="row"><Sparkles size={16}/>{c.model ? 'Model enabled' : 'Support guide'}</strong>
           <span>Model requests</span><b>{c.used.generations}{c.model && c.limits && ' / ' + c.limits.generations}</b>
         </section>
-        <p className="fine">{server ? 'Counts include attempted operations since server startup. Refreshing does not restore this allowance.' : 'Published fixes stay in this browser across reloads. Reset the demo to clear the index.'}</p>
+        <p className="fine">{server ? 'Counts include attempted operations since server startup. Refreshing does not restore this allowance.' : 'Published fixes stay in this browser until you reset the demo.'}</p>
         {c.stopped && <p className="caution">This service session stopped after an error. Check configuration and available quota.</p>}
         <div className="modal-actions">
           <a href="#handoff/lookup" className="secondary" onClick={() => setShow(false)}>Test a new session</a>
@@ -207,7 +207,7 @@ export function SessionNote() {
   const { connection: c } = useAssistant()
   return <p className="local-note"><HardDrive size={18}/>{c?.model || c?.meko
     ? 'External services are enabled for this session. Review every prompt and publication before confirming.'
-    : 'Local demo with 36 synthetic tickets. No Meko or model requests are made.'}</p>
+    : 'Local demo with 36 sample tickets. Searches and fixes stay in this browser.'}</p>
 }
 
 export function PublishFix({ memory }: { memory: Memory }) {
@@ -260,7 +260,7 @@ export function PublishFix({ memory }: { memory: Memory }) {
         {!!approved.lesson.exclusions.length && <div>Excludes {approved.lesson.exclusions.join(', ')}</div>}
       </div>}
       <small>The record includes the issue, agent, source #{approved.sourceId}, version, language and review dates. It excludes messages and review notes.</small>
-      <p className="fine">Later corrections stop this version from matching. They do not delete an external record.</p>
+      <p className="fine">Corrections withdraw this version’s approval. Existing records remain in the store.</p>
       <div className="modal-actions">
         <button className="secondary" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
         <button className="primary" disabled={busy} onClick={send}><CloudUpload size={16}/>{busy ? 'Publishing…' : 'Publish fix'}</button>
@@ -325,7 +325,7 @@ export function DraftEvidence({ result, model, meko, edited }: { result: Omit<Dr
     ? ['Model draft', modelMs !== undefined && duration(modelMs), usage
         ? `${usage.totalTokens} tokens (${usage.inputTokens} in / ${usage.outputTokens} out)`
         : 'Token usage unavailable'].filter(Boolean).join(' · ')
-    : result.independent ? 'Retrieved from ' + result.sourceAgent + ' · No answer supplied'
+    : result.independent ? 'Retrieved from ' + result.sourceAgent + ' using the new request'
       : verified && model ? 'Skipped model call' : result.source === 'guide' ? 'Guide response' : 'Reviewed workspace fix'
   return <details className={'draft-evidence' + (verified ? ' verified' : '')}>
     <summary className="row">
@@ -334,6 +334,6 @@ export function DraftEvidence({ result, model, meko, edited }: { result: Omit<Dr
     </summary>
     {!result.searchSkipped && <small>{counts.memory} memory · {counts.knowledge} knowledge · {counts.conversations} conversations · {duration(result.searchMs)}</small>}
     <small>{generation}{result.unchanged && ' · Unchanged'}</small>
-    {usage?.reasoningTokens !== undefined && <small>Output includes {usage.reasoningTokens} reasoning tokens.</small>}
+    {usage?.reasoningTokens !== undefined && <small>Output includes {usage.reasoningTokens} reasoning tokens</small>}
   </details>
 }

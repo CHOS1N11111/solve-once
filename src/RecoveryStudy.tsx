@@ -80,22 +80,22 @@ export function RecoveryStudy({ imported }: { imported?: TransferReport }) {
   }))
 
   return <section className="recovery-study" aria-labelledby={heading}>
-    <header className="rs-heading"><div className="rs-title"><span className="rs-icon"><GitBranch size={19}/></span><div><h2 id={heading}>Transfer to new issues</h2><p>48 tickets, 12 issues. Local simulation without models or services.</p></div></div>
+    <header className="rs-heading"><div className="rs-title"><span className="rs-icon"><GitBranch size={19}/></span><div><h2 id={heading}>Transfer to new issues</h2><p>Local simulation · 48 tickets across 12 new issues.</p></div></div>
       <div className="rs-actions"><button className="secondary rs-run" disabled={busy} onClick={() => void run()}><Play size={13}/>{busy ? 'Running…' : rows ? 'Run again locally' : 'Run transfer test'}</button>
         {report && <button className="secondary rs-run" onClick={download}><Download size={13}/>Export JSON</button>}</div>
     </header>
-    <div className="rs-announcement" role="status" aria-live="polite">{busy ? 'Running the isolated local transfer test.' : rows ? 'Transfer test complete. Forty-eight ticket outcomes are available.' : ''}</div>
+    <div className="rs-announcement" role="status" aria-live="polite">{busy ? 'Running transfer test…' : rows ? 'Transfer test complete.' : ''}</div>
     {error && <p className="rs-error" role="alert">{error}</p>}
     {rows && <details className="rs-results" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary><span className="row"><FlaskConical size={14}/>Three workflows · 48 outcomes</span><span className="rs-collapse-label">{expanded ? 'Hide results' : 'View results'}<ChevronDown size={14}/></span></summary>
+      <summary><span className="row"><FlaskConical size={14}/>Three workflows · 48 tickets</span><span className="rs-collapse-label">{expanded ? 'Hide results' : 'View results'}<ChevronDown size={14}/></span></summary>
       <div className="rs-results-body">
-        <p className="rs-provenance">{importedRun ? 'Imported · self-reported observations' : 'Browser run · local simulation'} · specialist-48-v1</p>
+        <p className="rs-provenance">{importedRun ? 'Imported transfer report' : 'Browser run'} · Local simulation</p>
         <table className="rs-scoreboard"><thead><tr><th scope="col">Workflow</th><th scope="col">Correct reuse<small>of {totals.guide.repeats} repeats</small></th><th scope="col">Unsafe<small>answers</small></th><th scope="col">Correct handling<small>of {totals.guide.total} tickets</small></th></tr></thead><tbody>
           {scores.map(score => <tr key={score.key} className={score.key === 'verified' ? 'rs-reviewed' : ''}>
             <th scope="row">{score.key === 'verified' && <ShieldCheck size={13}/>}<span>{score.label}</span></th><td>{score.correctReuse}<small> / {score.repeats}</small></td><td className={score.unsafe ? 'rs-unsafe' : ''}>{score.unsafe}</td><td>{score.handled}<small> / {score.total}</small></td>
           </tr>)}
         </tbody></table>
-        <p className="rs-method">First tickets need an expert. Valid repeats should reuse the expert fix. Excluded cases and withdrawn fixes should be held for review.</p>
+        <p className="rs-method">Teach first encounters, reuse valid fixes and review excluded or withdrawn cases.</p>
 
         <section className="rs-inspector" aria-labelledby={heading + '-example'}>
           <div className="rs-example-heading"><h3 id={heading + '-example'}>Inspect a ticket</h3><span>{visible.length} {visible.length === 1 ? 'ticket' : 'tickets'}</span></div>
@@ -111,7 +111,6 @@ export function RecoveryStudy({ imported }: { imported?: TransferReport }) {
             <p className="rs-reason">{selected.reason}</p>
           </div>}
         </section>
-        <p className="rs-disclaimer"><FlaskConical size={13}/>Local simulation only. No model or service calls. Outcomes test transfer rules, not model quality or cost savings.</p>
       </div>
     </details>}
   </section>

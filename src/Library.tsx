@@ -228,7 +228,7 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket, matche
         {mode !== 'edit' && mode !== 'scope' && <p className="review-copy" lang={mode === 'view' ? lang : memory.language}>
           {mode === 'view' ? localized(memory, lang) : memory.fix}</p>}
         {mode === 'view' && <>
-          {history ? <p>Kept for past replies. Agents cannot reuse this version.</p> : <>
+          {history ? <p>Past replies keep this version in History.</p> : <>
             {status === 'active' && <small className="row"><CalendarClock size={15}/>Expires {date(memory.expiresAt)}</small>}
             {status === 'active' && <>
               <PublishFix memory={memory}/>
@@ -259,23 +259,23 @@ function Review({ state, memory, lifetimeDays, close, finish, openTicket, matche
             <FixPreview state={preview.proposed} memory={preview.proposed.memories[0]}/>
           </> : text.trim() !== memory.lesson?.exclusions.join('\n') && <p className="caution">{preview?.error}</p>}
         </>}
-        {mode === 'withdraw' && <p>Withdraw this fix and every translation immediately. Already approved replies will stay on record.</p>}
+        {mode === 'withdraw' && <p>Withdraw this fix and its translations immediately while keeping past replies.</p>}
         {mode === 'expire' && <p>Stop reuse in all languages until a reviewer revalidates or corrects this fix.</p>}
-        {mode === 'retire' && <p>Move this version to history and stop reuse. A future ticket can supply a replacement.</p>}
+        {mode === 'retire' && <p>Stop reuse and move this version to History.</p>}
         {mode === 'translate' && <>
           <div className="row variant-tabs">{translatable.map(l =>
             <button key={l} aria-pressed={lang === l} onClick={() => { setLang(l); setText(localized(memory, l)); setError('') }}>
               {languageNames[l]} {localized(memory, l) ? '(edit)' : '(add)'}
             </button>)}</div>
           <p className="fine">{replacingTranslation
-            ? `Correcting this translation creates a new version. The original ${languageNames[memory.language]} answer and its expiry date stay the same. Earlier replies keep their approved text.`
-            : `Approve a translation of the original ${languageNames[memory.language]} answer. Its expiry date stays the same.`}</p>
+            ? `Correct this translation while keeping the original ${languageNames[memory.language]} reply and expiry date.`
+            : `Approve this translation of the ${languageNames[memory.language]} reply with the same expiry date.`}</p>
         </>}
         {editing && <label>{mode === 'withdraw' ? 'What went wrong?' : mode === 'translate' ? languageNames[lang] + ' translation' : languageNames[memory.language] + ' fix'}
           <textarea rows={mode === 'edit' ? 6 : 4} maxLength={mode === 'withdraw' ? 500 : 2000} value={text}
             onChange={e => { setText(e.target.value); setError('') }}/>
         </label>}
-        {mode === 'edit' && changed && <p className="fine">A custom revision needs its own approved translations. Previous replies keep the original text.</p>}
+        {mode === 'edit' && changed && <p className="fine">Review translations again after changing the procedure.</p>}
       </>}
       {(mode === 'edit' || (mode === 'compare' && !rejectAll)) && <small>Approval starts a new {lifetimeDays}-day review period.</small>}
       {error && <p role="alert" className="caution">{error}</p>}

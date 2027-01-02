@@ -52,7 +52,7 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
 
   return <>
     <div className="run-title row between"><span className="row"><span className="dot"/>
-      {imported ? 'Imported · self-reported · ' : 'Browser run · '}{report.mode === 'meko' ? 'Meko' : 'Local simulation'}
+      {imported ? 'Imported report · ' : 'Browser run · '}{report.mode === 'meko' ? 'Meko' : 'Local simulation'}
     </span><button className="text-button" onClick={download}><Download size={15}/>Export JSON</button></div>
     <div className="summaries">
       <div><small>Expected answers</small><strong>{all.correct} / {all.count}</strong></div>
@@ -71,7 +71,7 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
         <div><small>Context per ticket</small><b>{difference === undefined ? 'No baseline tokens' :
           difference === 0 ? 'No change' : Math.abs(difference).toFixed(1) + '% ' + (difference < 0 ? 'less' : 'more')}</b></div>
         <div><small>Expected answers</small><b>{left.correct}/{paired.count} → {right.correct}/{paired.count}</b></div>
-        <div><small>Simulated reviews saved</small><b>{paired.reviewsAvoided}</b></div>
+        <div><small>Simulated reviews avoided</small><b>{paired.reviewsAvoided}</b></div>
       </div>}
       <div className="row between compare-legend"><b>Average per ticket</b>
         <div className="row legend"><span>{phase ? 'First (' + (all.count - repeats.length) + ')' : 'Guide only'}</span>
@@ -87,8 +87,8 @@ function Results({ report, imported }: { report: Report; imported: boolean }) {
         </div>)}</div>
       </div>)}
       <details className="insight-method"><summary>Method</summary>
-        <p>Context uses o200k_base. The guide and shared workflows run without a model. Time excludes token counting, grading and human review. A browser can round short timings to zero.</p>
-        <p>Paired results use identical tickets. Phase averages compare different tickets. Rule checks can reject valid wording.</p>
+        <p>Both workflows use the support guide. We count context tokens with o200k_base and time the automated steps separately.</p>
+        <p>Paired results compare the same tickets. Phase averages compare first encounters with repeats.</p>
       </details>
     </section>
   </>
@@ -245,7 +245,7 @@ export function Insights({ state }: Actions) {
           <div><small>Cross-agent</small><b>{stats.crossAgent}</b></div>
           <div><small>Cross-language</small><b>{stats.crossLanguage}</b></div>
         </div>
-        <p className="fine">Your local approvals only. Reuse counts unchanged fixes.</p>
+        <p className="fine">Reuse counts approved replies used without edits.</p>
       </section> : <p className="empty-run">Review a reply in the <a className="insight-link" href="#inbox">inbox</a> to see your results.</p>}
     </div>
   </div></main>

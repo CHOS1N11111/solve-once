@@ -198,7 +198,7 @@ export function FreshLookup({ preset, request }: { preset: string; request?: Pra
                   ? '' + languageNames[verified.sourceLanguage] + ' → ' + languageNames[verified.language]
                   : languageNames[verified.language]}</span><p lang={verified.language}>{verified.fix}</p></div>
             </> : miss ? <div className="fl-review"><CircleAlert size={23}/><h3>{miss.title}</h3><p>{miss.detail}</p><a href="#memory" className="text-button">Review memory<ArrowRight size={14}/></a></div>
-            : <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>Search as {agent}</h3><p>Only the new request is used.</p></div>}
+            : <div className="fl-empty"><span className="fl-search-icon"><Search size={24}/></span><h3>Search as {agent}</h3><p>Find a reviewed answer for this request.</p></div>}
           {outcome && !pending && !(outcome.action === 'miss' && outcome.reason === 'ambiguous' && !outcome.counts.memory) &&
           <div className="fl-observations" aria-label="Search observations">
             <span>{connection?.meko ? 'Meko' : 'Local index'}</span>

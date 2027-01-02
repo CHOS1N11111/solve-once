@@ -132,7 +132,7 @@ function App() {
   function changePreferences(next: Preferences) {
     setPreferences(next)
     const saved = savePreferences(next)
-    setNotice(saved ? 'Demo preferences saved locally' : 'Storage unavailable. Preferences will last only until this tab reloads.')
+    setNotice(saved ? 'Review preferences saved' : 'Storage unavailable. Preferences will last only until this tab reloads.')
     close()
   }
 
@@ -141,7 +141,7 @@ function App() {
     const data = new FormData(event.currentTarget)
     const ticket = newTicket(state, String(data.get('subject')), String(data.get('message')))
     if (!ticket.subject || !ticket.message) return
-    if (!await update({ ...state, extra: [ticket, ...state.extra] }, 'Ticket created locally')) return
+    if (!await update({ ...state, extra: [ticket, ...state.extra] }, 'Ticket created')) return
     setSession(session + 1)
     openTicket(ticket.id)
   }
@@ -173,7 +173,7 @@ function App() {
     {modal === 'edit-profile' && <EditProfileDialog preferences={preferences} save={changePreferences} close={close}/>}
     {modal === 'settings' && <SettingsDialog preferences={preferences} save={changePreferences} close={close}/>}
     {modal === 'new' && <Dialog title="New ticket" close={close}>
-      <p>Use fictional details. External checks require a separate confirmation.</p>
+      <p>Use sample details or load an example. External checks require confirmation.</p>
       <form onSubmit={create}>
         <div className="ticket-examples row">Load an example
           {[
@@ -198,11 +198,11 @@ function App() {
       </form>
     </Dialog>}
     {modal === 'help' && <Dialog title="Try a support handoff" close={close}>
-      <p>Act as the reviewer for Orbit, a fictional collaboration app. Iris and Theo share approved fixes. Nothing is sent to customers.</p>
+      <p>Review a fix with Theo, then help Iris reuse it on a sample ticket.</p>
       <ol className="guide">
         <li>Open <b>#1047</b> and check context for Theo’s Slack ticket.</li>
         <li>Review the draft. Leave sharing on, approve it and publish the saved fix.</li>
-        <li>Choose <b>Test a new session</b>. Search as Iris with just a customer question. Check the returned version and source ticket.</li>
+        <li>Choose <b>Test a new session</b>, reload, then search as Iris. Check the returned version and source ticket.</li>
       </ol>
       <p>To teach a new issue, choose <b>New ticket → Board freeze</b> and load the specialist example. Review the conditions before sharing the fix.</p>
       <SessionNote/>

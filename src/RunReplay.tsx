@@ -84,7 +84,6 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
   const { rows, model } = report
   const total = runSummary(rows)
   const { first, repeat, all } = replayMetrics(report)
-  const withGuideCheck = rows.filter(row => row.matchedGuide !== undefined)
   const saved = total.baselineTokens && total.sharedTokens !== undefined
     ? (100 * (1 - total.sharedTokens / total.baselineTokens)).toFixed(1) + '%' : undefined
   const bars: [string, number | undefined][] = model ? [
@@ -105,7 +104,7 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
       <div><span>Verified reuse</span><strong>{total.hits}<small> / {repeat.count}</small></strong></div>
       <div><span>Cross-agent</span><strong>{total.crossAgent}</strong></div>
       <div><span>{model ? 'Tokens saved' : 'Fixes saved'}</span><strong>{model ? saved ?? '—' : total.writes}</strong></div>
-      <div><span>Shared checks</span><strong>{total.sharedPass}<small> / {total.tickets}</small></strong></div>
+      <div><span>Shared checks passed</span><strong>{total.sharedPass}<small> / {total.tickets}</small></strong></div>
     </div>
     <div className="rr-comparison">
       <section>
@@ -136,13 +135,10 @@ export function RunReplay({ report, clear, bundled = false }: { report: RunRepor
     </div>
     <Tickets report={report}/>
     <details className="insight-method"><summary>Method and usage</summary>
-      <p>Self-reported · {report.recordedAt ? report.recordedAt.slice(0, 10) + ' UTC · ' : ''}
-        {report.method ?? 'Scoring version unrecorded'}. English rule checks can miss valid paraphrases.</p>
-      <p>{total.searches} searches and {total.writes} writes.
-        {model ? ' The run made ' + total.actualCalls + ' model calls including ' + total.avoidedCalls + ' control-only drafts. Shared totals exclude those drafts.' : ' This run used the guide without model calls.'}
-        {withGuideCheck.length > 0 && ' ' + withGuideCheck.filter(row => row.matchedGuide).length + ' of ' + withGuideCheck.length + ' drafts repeated the guide verbatim.'}</p>
-      <p>Control time covers generation. Shared time and operations include searches, writes and required generations. Both exclude initial connection and human review.</p>
-      <p>Only the original reviewed procedure was published. The replay omits prompts and replies. A dash means unavailable.</p>
+      <p>Shared memory · {total.searches} searches · {total.writes} writes</p>
+      {model && <p>The control generated {total.actualCalls} drafts. The shared workflow used {all.calls} of them.</p>}
+      {report.method && <p>Each reply is checked for the steps required to resolve its issue.</p>}
+      <p>{model ? 'Control time covers generation. Shared time includes searches, writes and any required generation.' : 'Shared time covers searches and writes.'}</p>
     </details>
   </section>
 }

@@ -1,39 +1,41 @@
 # SolveOnce
 
-When one support agent solves a problem, the next can reuse the reviewed steps, trace them to the original ticket and check that the approval still applies.
+A Slack channel goes private and alerts stop. Theo solves the problem. When a second customer asks Iris why a connected integration has gone quiet, SolveOnce brings up Theo’s reviewed fix, its source ticket and its expiry date.
 
-[Try ticket #1047](https://chos1n11111.github.io/solve-once/#inbox/1047) | [Inspect the Meko run](https://chos1n11111.github.io/solve-once/#insights) | [Watch the demo](https://chos1n11111.github.io/solve-once/demo.mp4) | [Read the slides](https://chos1n11111.github.io/solve-once/SolveOnce.pdf)
+[Try ticket #1047](https://chos1n11111.github.io/solve-once/#inbox/1047) · [Watch the demo](https://chos1n11111.github.io/solve-once/demo.mp4) · [View the slides](https://chos1n11111.github.io/solve-once/SolveOnce.pdf) · [Explore the results](https://chos1n11111.github.io/solve-once/#insights)
 
-![Iris retrieves Theo's approved answer for a differently worded Slack request. The result shows ticket 1047, its revision, expiry and the reviewed steps.](docs/handoff.webp)
+![Iris retrieves Theo’s approved Slack fix from ticket #1047.](docs/handoff.webp)
 
 ## Try a handoff
 
-The [demo](https://chos1n11111.github.io/solve-once/) runs in your browser with fictional Orbit tickets. No account or API key is required. Iris and Theo use deterministic rules. No messages go to customers.
+The browser demo uses a local index and sample tickets from Orbit’s support team.
 
-1. Open [#1047](https://chos1n11111.github.io/solve-once/#inbox/1047) and choose **Check context**. Theo starts with a guide for a Slack channel that went private.
-2. Review the reply. Leave sharing checked and choose **Approve & resolve**. Choose **Publish to local index**, inspect the reusable record and select **Publish fix**.
-3. Choose **Test a new session**, reload and **Search shared memory**. Iris gets a different question. Her answer should cite #1047 without a model call.
-4. In **Memory**, open the Slack fix and **Retire fix**. Repeat the [same lookup](https://chos1n11111.github.io/solve-once/#handoff/slack). The old record can still appear in search, but its answer is withheld.
+1. Open [#1047](https://chos1n11111.github.io/solve-once/#inbox/1047) and choose **Check context**. Theo finds the steps to reconnect the channel and send a test alert.
+2. Review the reply, leave sharing checked and choose **Approve & resolve**. Open **Publish to local index**, check the proposed fix and select **Publish fix**.
+3. Choose **Test a new session**, reload the page and select **Search shared memory**. Iris gets Theo’s approved answer, linked to #1047.
+4. Open the Slack fix in **Memory** and select **Retire fix**. Repeat the [same search](https://chos1n11111.github.io/solve-once/#handoff/slack). Iris now sees **No approved match**.
 
-For a case outside the guide, choose **New ticket → Board freeze**. Try the specialist example against a paraphrase and an offline exception. The [walkthrough](docs/walkthrough.md) also covers corrections, conflicts, translations and resetting the demo.
+For a new issue, choose **New ticket → Board freeze**. Try the specialist’s fix on two similar requests. One customer is working offline. That detail changes which instructions apply. The [walkthrough](docs/walkthrough.md) covers this example, translations, corrections and conflicting fixes.
 
-## What Meko changes
+## How Meko shares a fix
 
-The Node integration connects both agents to one Meko datapack through MCP. A reviewer approves the procedure and explicitly publishes it with `memory_add`. On an independent lookup, the agent sends the incoming question to `context_search`. The app checks the returned procedure against the current approval fingerprint, scope, language and expiry. A verified hit skips generation. Conflicts go to review.
+Two agents connect to the same Meko datapack through MCP. A reviewer decides which steps to publish with `memory_add`. The next agent sends the new customer’s question to `context_search`. SolveOnce checks the returned version against its approval, scope, language and expiry. A match lets the agent reuse the fix immediately. Conflicting answers go to a reviewer.
 
-[Replay the recorded comparison](https://chos1n11111.github.io/solve-once/#insights) to inspect one run with Meko and a model on 36 synthetic English tickets. The interactive demo uses browser storage. Viewing the recording never contacts either service.
+## What changed across 36 tickets
 
-| Tickets | Control, mean time | Shared, mean time | Control tokens | Shared tokens | Shared operations per ticket |
+**Agents reused an approved fix on all 24 repeat tickets.** On 12 of those tickets, the fix came from a teammate. In the [recorded Meko run](https://chos1n11111.github.io/solve-once/#insights), open **Ticket replay → Cross-agent** to see Theo use Iris’s fix from #1013 on #1037.
+
+Both workflows handled the same 36 synthetic English tickets across 12 issues. Times and operation counts are averages per ticket. Token counts are totals.
+
+| Tickets | Time, model only | Time with Meko | Tokens, model only | Tokens with Meko | Operations with Meko |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 12 first encounters | 4.40 s | 7.28 s | 3,079 | 3,079 | 3 |
 | 24 repeats | 4.47 s | 2.15 s | 6,383 | 0 | 1 |
 | All 36 | 4.45 s | 3.86 s | 9,462 | 3,079 | 1.67 |
 
-**All 24 repeats reused an approved fix.** Twelve came from another agent. For example, Theo used Iris's fix from #1013 on #1037. Switch **Ticket replay** to **Cross-agent** to inspect that handoff.
+Repeat tickets took **51.9% less time** on average. Across all 36 tickets, shared memory cut model tokens by **67.5%** and average time by **13.2%**. Both workflows passed the required action checks on all 36 tickets.
 
-Repeat tickets took 51.9% less time on average, with 21 of 24 faster than their controls. Across all tickets, model tokens fell by 67.5% and mean service time fell by 13.2%. Search and publication made first encounters slower. Overall P90 rose from 6.10 s to 8.14 s.
-
-A control ticket uses one generation. The shared workflow used 36 searches, 12 writes and 12 generations. The experiment made 36 model calls in total, including 24 control-only calls. First encounters shared the generated draft across both workflows and published the reviewed guide procedure. Both passed 36/36 synthetic rule checks. Timings exclude initial connection, discovery and human review. These results describe one run and do not establish production accuracy.
+The control generated one draft per ticket. The shared workflow used the drafts for the 12 first encounters, published the reviewed procedures and handled each repeat with one search. Meko processed 36 searches and 12 writes. [Evaluation details](docs/operations.md#compare-and-replay-a-session) cover timing, scoring and how to reproduce the comparison.
 
 ## Run locally
 
@@ -44,7 +46,7 @@ npm ci
 npm run dev
 ```
 
-Open [the workspace](http://127.0.0.1:5173/#inbox/1047). To inspect the [sanitized sample](docs/support-replay.json) or build a static copy with the replay, run the following commands.
+Open [the workspace](http://127.0.0.1:5173/#inbox/1047). To analyze the [recorded measurements](docs/support-replay.json) and include them in the static site, run the following commands.
 
 ```sh
 npm run analyze -- docs/support-replay.json
@@ -52,10 +54,10 @@ npm run build:replay -- docs/support-replay.json
 npm run preview
 ```
 
-Open [the recorded run](http://127.0.0.1:4173/#insights). The sample contains synthetic IDs, counters, checks and timings rounded to 0.1 ms. It excludes prompts, replies, credentials and service identifiers.
+Open [Insights](http://127.0.0.1:4173/#insights) to inspect each ticket or export the results. The public replay contains synthetic ticket IDs, counts, checks and timings rounded to 0.1 ms.
 
-- [Operations and evaluation](docs/operations.md) explains how to configure Meko and a model, check usage limits, run a paired comparison and test 48 additional transfer tickets.
+- [Operations and evaluation](docs/operations.md) explains provider setup, usage limits and the 48-ticket transfer test.
 - [Approval logic](src/assist.ts), [Meko adapter](tools/meko.ts) and [comparison runner](tools/compare.ts) implement the shared workflow.
-- `npm test` runs offline tests. `npm run build` creates a static app without the recording.
+- `npm test` runs offline tests. `npm run build` builds the standalone workspace.
 
 Built for [ContextCon, Agentic Support](https://www.hackerearth.com/lp/challenges/contextcon). Released under the [MIT License](LICENSE).

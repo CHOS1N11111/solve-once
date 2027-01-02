@@ -62,12 +62,12 @@ export function HandoffPage({ server = false }: { server?: boolean }) {
         </div>
         <h2>{ticket.subject}</h2><p>{ticket.message}</p>
         {stage === 'ready' && <>
-          <p className="fine">Only fixes approved in this run can be reused. Start by checking the available context for Theo’s ticket.</p>
+          <p className="fine">Check Theo’s ticket context, then approve a fix for this session.</p>
           <button disabled={busy} className="primary" onClick={() => step('search')}><Search size={16}/>Search as Theo</button>
         </>}
         {stage === 'review' && <>
           <h3>Review the fix</h3>
-          <p className="fine">Search returned {view.candidates} candidate records. No fix has been approved in this run.</p>
+          <p className="fine">Search results · {view.candidates}</p>
           {[guide.fix, revision].map((fix, index) => <label key={fix} className="choice">
             <input type="radio" name="fix" checked={revised === Boolean(index)} onChange={() => setRevised(Boolean(index))}/>
             <span><b>{index ? 'Specialist revision' : 'Help center draft'}</b>{fix}</span>
@@ -76,13 +76,13 @@ export function HandoffPage({ server = false }: { server?: boolean }) {
             <Check size={16}/>Approve &amp; save</button>
         </>}
         {stage === 'saved' && <>
-          <p className="fine">Theo saved the approved fix for #1024. Iris must retrieve that exact record before using it.</p>
+          <p className="fine">Theo saved the fix for #1024. Search as Iris to reuse it.</p>
           <button disabled={busy} className="primary" onClick={() => step('recall')}><Search size={16}/>Search as Iris</button>
         </>}
         {stage === 'hit' && <>
           <h3 className="row"><CircleCheck size={18}/>Verified reuse from #1024</h3>
           <p className="answer">{view.fix}</p>
-          <p className="fine">The returned record matches the original source ticket, approved text and session ID.</p>
+          <p className="fine">Iris retrieved Theo’s approved fix from #1024.</p>
         </>}
         {stage === 'miss' && <p className="caution">No verified record returned. Route this ticket to a reviewer. No fix was reused.</p>}
         {busy && <p role="status" className="fine">Waiting for the context store…</p>}
@@ -102,7 +102,7 @@ export function HandoffPage({ server = false }: { server?: boolean }) {
         </div>
         <p className="fine"><ShieldCheck size={15}/>{session?.mode === 'meko'
           ? 'This session sends two synthetic queries and one approved record to Meko. Actions run only when clicked.'
-          : 'This isolated rehearsal uses synthetic data. It leaves your inbox and shared memory unchanged.'}</p>
+          : 'Practice a separate handoff without changing the inbox or shared memory.'}</p>
         {!server && stage === 'hit' && <a href="#insights" className="text-button">Compare all 36 tickets<ArrowRight size={15}/></a>}
       </aside>
     </div>}

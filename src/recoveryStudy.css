@@ -56,8 +56,6 @@
 .rs-outcome-unsafe { color: #975735 }
 .rs-outcome-held { color: #75508a }
 .rs-reason { margin-top: 12px; font-size: 11px; color: #8e759b; line-height: 1.65; overflow-wrap: anywhere }
-.rs-disclaimer { display: flex; align-items: flex-start; gap: 6px; font-size: 10px; line-height: 1.65; margin-top: 13px; color: #776482 }
-.rs-disclaimer svg { margin-top: 2px }
 @media (max-width: 640px) {
   .rs-heading { padding: 15px; gap: 10px; flex-wrap: wrap }
   .rs-title { gap: 9px }
