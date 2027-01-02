@@ -21,10 +21,14 @@ async function reportText(path: string): Promise<string> {
   } finally { await file.close() }
 }
 
+export async function loadRunReport(file: string, root = process.cwd()) {
+  if (typeof file !== 'string' || !file.trim() || extname(file).toLowerCase() !== '.json') throw new Error('Invalid report path.')
+  return parseRunReport(await reportText(resolve(root, file)))
+}
+
 export async function bundleReplay(file: string, root = process.cwd()): Promise<void> {
   try {
-    if (typeof file !== 'string' || !file.trim() || extname(file).toLowerCase() !== '.json') throw new Error('Invalid report path.')
-    const report = parseRunReport(await reportText(resolve(root, file)))
+    const report = await loadRunReport(file, root)
     const index = resolve(root, 'dist', 'index.html')
     const html = await readFile(index, 'utf8')
     const ids = [...html.matchAll(/(?:^|[\s<])id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]

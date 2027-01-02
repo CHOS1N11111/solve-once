@@ -53,20 +53,25 @@ export function replayCsv(report: RunReport): string {
     'shared_tokens', 'control_tokens', 'shared_input_tokens', 'shared_output_tokens', 'shared_reasoning_tokens',
     'control_input_tokens', 'control_output_tokens', 'control_reasoning_tokens',
     'shared_check', 'control_check', 'matched_guide',
+    'shared_operations', 'control_operations', 'saved_ms', 'cross_agent',
   ]
   const lines = validated.rows.map(row => {
     const hit = row.sourceId !== undefined
+    const agent = tickets.find(ticket => ticket.id === row.ticketId)!.agent
+    const sourceAgent = hit ? tickets.find(ticket => ticket.id === row.sourceId)!.agent : undefined
     const calls = row.draftMs === undefined ? 0 : 1
     const token = (field: 'inputTokens' | 'outputTokens' | 'totalTokens' | 'reasoningTokens', shared: boolean): number | '' =>
       !validated.model ? '' : shared && hit ? 0 : row.usage?.[field] ?? ''
     return [
-      row.ticketId, tickets.find(ticket => ticket.id === row.ticketId)!.agent, row.sourceId ?? '',
+      row.ticketId, agent, row.sourceId ?? '',
       row.published ? 'first' : 'repeat', 1, Number(row.published), row.searchMs, row.writeMs ?? '',
       sharedTime(row), validated.model ? row.draftMs : '', hit ? 0 : calls, calls, hit ? calls : 0, calls,
       token('totalTokens', true), token('totalTokens', false),
       token('inputTokens', true), token('outputTokens', true), token('reasoningTokens', true),
       token('inputTokens', false), token('outputTokens', false), token('reasoningTokens', false),
       row.sharedPass ? 'pass' : 'fail', row.baselinePass ? 'pass' : 'fail', row.matchedGuide ?? '',
+      1 + Number(row.published) + Number(validated.model && !hit), validated.model ? 1 : '',
+      validated.model ? row.draftMs! - sharedTime(row) : '', hit ? agent !== sourceAgent : '',
     ].join(',')
   })
   return [header.join(','), ...lines].join('\r\n') + '\r\n'

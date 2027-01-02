@@ -132,6 +132,10 @@ test('CSV distinguishes common drafts, control-only calls, recorded usage and bo
   assert.equal(first.shared_output_tokens, '2')
   assert.equal(first.shared_reasoning_tokens, '1')
   assert.equal(first.matched_guide, 'true')
+  assert.equal(first.shared_operations, '3')
+  assert.equal(first.control_operations, '1')
+  assert.equal(first.saved_ms, '-4')
+  assert.equal(first.cross_agent, '')
   assert.equal(repeat.source, '1024')
   assert.equal(repeat.phase, 'repeat')
   assert.equal(repeat.shared_ms, '2')
@@ -144,6 +148,10 @@ test('CSV distinguishes common drafts, control-only calls, recorded usage and bo
   assert.equal(repeat.control_check, 'fail')
   assert.equal(repeat.matched_guide, '')
   assert.equal(repeat.write_ms, '')
+  assert.equal(repeat.shared_operations, '1')
+  assert.equal(repeat.control_operations, '1')
+  assert.equal(repeat.saved_ms, '8')
+  assert.equal(repeat.cross_agent, 'true')
 })
 
 test('CSV leaves guide and unavailable usage cells blank while recording actual verified skips as zero', () => {
@@ -163,12 +171,54 @@ test('CSV leaves guide and unavailable usage cells blank while recording actual 
   assert.equal(miss.shared_calls, '1')
   assert.equal(miss.control_only_calls, '0')
   assert.equal(miss.shared_tokens, '')
-  for (const row of csvRows(report(false))) {
+  assert.equal(miss.shared_operations, '2')
+  assert.equal(miss.control_operations, '1')
+  assert.equal(miss.saved_ms, '-2')
+  assert.equal(miss.cross_agent, '')
+  for (const [index, row] of csvRows(report(false)).entries()) {
     assert.equal(row.shared_tokens, '')
     assert.equal(row.control_tokens, '')
     assert.equal(row.shared_input_tokens, '')
     assert.equal(row.control_ms, '')
     assert.equal(row.actual_calls, '0')
+    assert.equal(row.shared_operations, index === 0 ? '2' : '1')
+    assert.equal(row.control_operations, '')
+    assert.equal(row.saved_ms, '')
+    assert.equal(row.cross_agent, index === 0 ? '' : 'true')
+  }
+})
+
+test('CSV appends operation, paired time and cross-agent columns without rounding measurements', () => {
+  const value = report()
+  value.rows[0].searchMs = 0.125
+  value.rows[0].writeMs = 0.25
+  value.rows[0].draftMs = 10.5
+  value.rows[1].searchMs = 0.125
+  value.rows[1].draftMs = 10.5
+  const header = replayCsv(value).split('\r\n')[0].split(',')
+  assert.deepEqual(header.slice(-4), ['shared_operations', 'control_operations', 'saved_ms', 'cross_agent'])
+  assert.equal(header[header.length - 5], 'matched_guide')
+  const [first, repeat] = csvRows(value)
+  assert.equal(first.shared_ms, '10.875')
+  assert.equal(first.control_ms, '10.5')
+  assert.equal(first.saved_ms, '-0.375')
+  assert.equal(repeat.saved_ms, '10.375')
+})
+
+test('full CSV preserves all 36 tickets and distinguishes same-agent, cross-agent and first encounters', () => {
+  for (const model of [true, false]) {
+    const rows = csvRows(report(model, true))
+    assert.equal(rows.length, 36)
+    assert.equal(rows.filter(row => row.cross_agent === '').length, 12)
+    assert.equal(rows.filter(row => row.cross_agent === 'false').length, 12)
+    assert.equal(rows.filter(row => row.cross_agent === 'true').length, 12)
+    assert.equal(rows.reduce((total, row) => total + Number(row.shared_operations), 0), model ? 60 : 48)
+    if (model) {
+      assert.equal(rows.reduce((total, row) => total + Number(row.control_operations), 0), 36)
+      assert.equal(rows.reduce((total, row) => total + Number(row.saved_ms), 0), -462)
+    } else {
+      assert.ok(rows.every(row => row.control_operations === '' && row.saved_ms === ''))
+    }
   }
 })
 
@@ -176,6 +226,7 @@ test('CSV revalidates reports and rejects private fields, forged identities, ver
   const mutations: ((value: RunReport) => void)[] = [
     value => { Object.assign(value, { prompt: '=HYPERLINK("private")' }) },
     value => { Object.assign(value.rows[0], { privateText: 'not exportable' }) },
+    value => { Object.assign(value.rows[0], { shared_operations: 3 }) },
     value => { value.rows[0].ticketId = '=1+1' },
     value => { Object.assign(value, { method: 'untrusted' }) },
     value => { value.rows[0].usage!.totalTokens = Number.MAX_SAFE_INTEGER + 1 },

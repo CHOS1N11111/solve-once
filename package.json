@@ -18,6 +18,7 @@
     "challenge": "node tools/challenge.ts",
     "desk": "node --env-file-if-exists=.env.local tools/serveDesk.ts",
     "compare": "node --env-file-if-exists=.env.local tools/compare.ts",
+    "analyze": "node tools/analyze.ts",
     "handoff": "node --env-file-if-exists=.env.local tools/serveHandoff.ts",
     "evaluate": "node --env-file-if-exists=.env.local tools/evaluate.ts"
   },
