@@ -2,10 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { articles } from '../src/data.ts';
 import type { ApprovalStore } from '../src/registry.ts';
 
 const validDigest = /^[a-f0-9]{64}$/;
 const hash = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+const guideHashes = new Set(articles.map(article => hash(article.id)));
 const unavailable = () => new Error('Approval storage is unavailable or invalid.');
 const missing = (error: unknown) => !!error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
 const queues = new Map<string, Promise<void>>();
@@ -28,7 +30,8 @@ async function serial<T>(path: string, operation: () => Promise<T>): Promise<T> 
 
 type FileApprovalStore = ApprovalStore & {
   preflight(): Promise<void>;
-  isEmpty(): Promise<boolean>;
+  isEmpty(ignored?: ReadonlySet<string>): Promise<boolean>;
+  specialistVersion(): Promise<string>;
   withdraw(issue: string, digest: string): Promise<void>;
   isRevoked(issue: string, digest: string): Promise<boolean>;
 };
@@ -115,8 +118,29 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
     await replace(target + '.revoked', [...digests].join('\n'));
   }
   return {
-    async isEmpty() {
+    async specialistVersion() {
       try {
+        const current: string[] = [];
+        if (!await directoryReady(false)) return hash('');
+        for (const name of (await readdir(scope)).sort()) {
+          if (/^[a-f0-9]{64}\.revoked$/.test(name)) continue;
+          if (!validDigest.test(name)) throw unavailable();
+          if (guideHashes.has(name)) continue;
+          const target = join(scope, name);
+          const digest = await serial(target, async () => {
+            const value = await readDigest(target);
+            const revoked = await revokedDigests(target);
+            if (value === undefined) throw unavailable();
+            return revoked.has(value) ? undefined : value;
+          });
+          if (digest !== undefined) current.push(name + ':' + digest);
+        }
+        return hash(current.join('\n'));
+      } catch { throw unavailable(); }
+    },
+    async isEmpty(ignored?: ReadonlySet<string>) {
+      try {
+        const ignoredPaths = new Set(articles.filter(article => ignored?.has(article.id)).map(article => pathFor(article.id)));
         if (!await directoryReady(false)) return true;
         for (const name of await readdir(scope)) {
           const approval = validDigest.test(name);
@@ -127,6 +151,10 @@ export function fileApprovalStore(directory: string, datapackId: string): FileAp
             const revoked = await revokedDigests(target);
             // A listed digest that vanished during inspection remains uncertain.
             // Historical revocations alone do not authorize an answer.
+            if ((approval && digest === undefined) || (!approval && revoked.size === 0)) return false;
+            // Only a valid, current approval for an explicitly unrelated issue
+            // can be excluded. Revoked digest remnants remain uncertain.
+            if (digest !== undefined && ignoredPaths.has(target) && !revoked.has(digest)) return true;
             return !approval && digest === undefined && revoked.size > 0;
           });
           if (!empty) return false;

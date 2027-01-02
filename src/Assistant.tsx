@@ -319,7 +319,7 @@ export function DraftEvidence({ result, model, meko, edited }: { result: Omit<Dr
   const verified = result.source === 'verified'
   const source = meko ? 'Meko' : 'Local index'
   const { usage, modelMs, counts } = result
-  const label = result.searchSkipped ? 'No published fixes · Search skipped'
+  const label = result.searchSkipped ? 'No eligible fix · Search skipped'
     : source + (verified ? ' · Verified #' + result.sourceId : ' · No verified match')
   const generation = result.generated
     ? ['Model draft', modelMs !== undefined && duration(modelMs), usage

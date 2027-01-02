@@ -1,7 +1,7 @@
 import type { ContextStore } from '../tools/meko.ts'
 import { receipt, validAction, type Approved } from './assist.ts'
 import { localCandidates } from './benchmark.ts'
-import { fingerprint, type ApprovalStore } from './registry.ts'
+import { fingerprint, ignoredGuide, specialistVersion, type ApprovalStore } from './registry.ts'
 
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const publicationsKey = 'solve-once:publications:v1'
@@ -104,13 +104,21 @@ export function localDesk(storage?: StoragePort): {
     if (entries.length > 2048) throw unavailable()
     write(revocationsKey, entries)
   }
+  function activeApprovals() {
+    const current = registry()
+    const revoked = revocations()
+    for (const [issue, digest] of current) {
+      if (revoked.get(issue)?.has(digest)) current.delete(issue)
+    }
+    return current
+  }
   const approvals: ApprovalStore = {
-    async isEmpty() {
-      const current = registry()
-      const revoked = revocations()
+    async isEmpty(ignored) {
+      const current = activeApprovals()
       records()
-      return [...current].every(([issue, digest]) => revoked.get(issue)?.has(digest))
+      return [...current.keys()].every(issue => ignoredGuide(issue, ignored))
     },
+    async specialistVersion() { return specialistVersion(activeApprovals()) },
     async read(issue) {
       if (!issueName(issue)) throw unavailable()
       const digest = registry().get(issue)

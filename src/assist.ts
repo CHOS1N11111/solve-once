@@ -201,7 +201,7 @@ function candidate(text: string, query: string, issue: string | undefined, now: 
 }
 
 type Proof = { issue: string; digest: string }
-type Cached = { result: DraftResult; proof?: Proof; savedAt: number }
+type Cached = { result: DraftResult; proof?: Proof; savedAt: number; skippedIssue?: string; specialistVersion?: string }
 
 export function createAssistant({ connect, model, meko, limits, runId, approvals, skipEmptySearch = false, now = Date.now }: Options) {
   const registry = approvals ?? memoryApprovalStore()
@@ -243,6 +243,13 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
   }
   async function withdrawn(issue: string, digest: string) {
     return await registry.isRevoked?.(issue, digest) || revoked.has(digest)
+  }
+  async function noPossibleApproval(issue?: string) {
+    if (!issue || !approvals?.isEmpty) return false
+    // candidate() requires the same guide ID. A specialist rule can overlap
+    // any guide, so never exclude specialist or unknown records from the probe.
+    const unrelated = new Set(articles.map(article => article.id).filter(id => id !== issue))
+    return await approvals.isEmpty(unrelated) === true
   }
   function remaining(key: keyof Operations) {
     return !limits || used[key] < limits[key]
@@ -295,8 +302,9 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       const cached = drafts.get(key)
       if (cached && (input.action === 'draft' || input.action === 'restore')) {
         const { result, proof, savedAt } = cached
-        const current = result.searchSkipped ? await approvals?.isEmpty?.() === true
-          : !proof || (await currentDigest(proof.issue) === proof.digest && !await withdrawn(proof.issue, proof.digest))
+        const current = result.searchSkipped ? await noPossibleApproval(cached.skippedIssue)
+          : (cached.specialistVersion === undefined || cached.specialistVersion === await approvals?.specialistVersion?.())
+            && (!proof || (await currentDigest(proof.issue) === proof.digest && !await withdrawn(proof.issue, proof.digest)))
         // A previous miss must not hide a newly indexed fix indefinitely.
         if (!stopped && current && (result.verifiedUntil ?? Infinity) > now() &&
             (input.action === 'restore' || result.source === 'verified' || now() - savedAt < 30_000)) {
@@ -344,14 +352,16 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       }
       const [article] = issues
       const language = detectLanguage(query)
-      // No record can pass verification in an explicitly empty approval
-      // registry. Independent lookups and benchmarks always search.
-      const empty = skipEmptySearch && input.action === 'draft' && !approved && await approvals?.isEmpty?.() === true
+      // Independent lookups and benchmarks always search.
+      const empty = skipEmptySearch && input.action === 'draft' && !approved && await noPossibleApproval(article?.id)
       if (stopped) return fail('Search stopped.')
       let found: Awaited<ReturnType<ContextStore['search']>> = { memory: [], knowledge: [], conversations: [] }
       let searchMs = 0
+      let specialistVersion: string | undefined
       if (!empty) {
         if (!remaining('searches')) return fail('Session limit reached. No request was sent.')
+        specialistVersion = await approvals?.specialistVersion?.()
+        if (stopped) return fail('Search stopped.')
         stage = 'Context connection'
         store ??= await connect()
         if (stopped) throw new Error()
@@ -418,9 +428,10 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
         result.generated = true
         result.usage = reply.usage
       }
-      if (empty && model) {
+      if ((empty && model) || specialistVersion !== undefined) {
         stage = 'Approval check'
-        if (await approvals?.isEmpty?.() !== true || stopped) return fail('Published fixes changed. Check the ticket again.')
+        const current = empty ? await noPossibleApproval(article?.id) : specialistVersion === await approvals?.specialistVersion?.()
+        if (!current || stopped) return fail('Published fixes changed. Check the ticket again.')
       }
       if (approved && approved.expiresAt <= now()) return fail('This version expired during generation.')
       if (result.generated && approved && sourceDigest && await withdrawn(approved.articleId, sourceDigest)) return miss('unverified')
@@ -428,7 +439,7 @@ export function createAssistant({ connect, model, meko, limits, runId, approvals
       // can recheck the digest locally, even after the last search allowance.
       if (drafts.size >= 64) drafts.clear()
       const cacheKey = input.action === 'recall' ? JSON.stringify({ action: 'draft', ticket }) : key
-      drafts.set(cacheKey, { result, proof, savedAt: now() })
+      drafts.set(cacheKey, { result, proof, savedAt: now(), specialistVersion, ...(empty && { skippedIssue: article.id }) })
       return { connection: status(), result }
     } catch (error) {
       try { await close() } catch { /* Do not expose remote errors. */ }
